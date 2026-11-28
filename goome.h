@@ -258,6 +258,7 @@ int goome_bitmap_load_mem(const void *data, size_t n, goome_bitmap *out);
 const char *goome_bitmap_error(void); // why the last load failed
 int goome_bitmap_from_argb(const uint32_t *argb, int w, int h, goome_bitmap *out); // plain argb in, copied
 void goome_bitmap_free(goome_bitmap *b);
+int goome_window_icon(goome *g, const goome_bitmap *b); // copied, NULL = back to the default. wayland needs xdg-toplevel-icon, macos sets it for the whole app
 void goome_draw_bitmap(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, goome_radii r, uint32_t tint);
 void goome_draw_bitmap_part(goome_canvas *c, const goome_bitmap *b, int sx, int sy, int sw, int sh, double x, double y, double w, double h, uint32_t tint);
 void goome_draw_bitmap_nine(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, double l, double t, double r, double bm); // l t r bm = border sizes in bitmap px
@@ -566,7 +567,7 @@ typedef struct gm_ov {
     int (*grab)(struct goome *g, int on);
 } gm_ov;
 
-enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW };
+enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW, GM_WIN_ICON };
 
 typedef struct {
     int key, mods, id;
@@ -604,6 +605,8 @@ struct goome {
     uint32_t *dpx;
     int dw, dh, dirty, dx0, dy0, dx1, dy1;
     struct gm_ax_s *ax;
+    uint32_t *icon;
+    int icon_w, icon_h;
 };
 
 int gm_push(struct goome *g, const goome_event *e);
@@ -616,6 +619,7 @@ int gm_canvas_damage(const goome_canvas *c, int *x0, int *y0, int *x1, int *y1);
 void gm_canvas_clear(goome_canvas *c);
 const char *gm_env(const char *name);
 int gm_num(const char **p); // hand rolled, glibc 2.38 redirects the libc ones
+uint32_t gm_unpremul(uint32_t c);
 
 #ifndef GOOME_NO_DRAW
 typedef struct {
@@ -1162,6 +1166,7 @@ void goome_close(goome *g)
     free(g->clip);
     free(g->hit);
     free(g->ime_q), free(g->ime_text);
+    free(g->icon);
     free(g);
 }
 
@@ -1368,6 +1373,33 @@ int goome_window_title(goome *g, const char *title)
     snprintf(g->title, sizeof(g->title), "%s", title);
     return gm_win(g, GM_WIN_TITLE, 0, 0, NULL, NULL);
 }
+
+uint32_t gm_unpremul(uint32_t c)
+{
+    uint32_t a = c >> 24;
+    if (!a) return 0;
+    if (a == 255) return c;
+    uint32_t r = ((c >> 16) & 255) * 255 + a / 2, gr = ((c >> 8) & 255) * 255 + a / 2, b = (c & 255) * 255 + a / 2;
+    r /= a, gr /= a, b /= a;
+    return a << 24 | (r > 255 ? 255 : r) << 16 | (gr > 255 ? 255 : gr) << 8 | (b > 255 ? 255 : b);
+}
+
+#ifndef GOOME_NO_DRAW
+int goome_window_icon(goome *g, const goome_bitmap *b)
+{
+    if (!g) return GOOME_EARG;
+    if (b && (!b->px || b->w <= 0 || b->h <= 0 || b->w > 1024 || b->h > 1024 || b->stride < b->w)) return gm_fail(g, GOOME_EARG, "the icon needs pixels, 1 to 1024 px a side");
+    uint32_t *px = NULL;
+    if (b) {
+        px = malloc((size_t)b->w * b->h * 4);
+        if (!px) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        for (int y = 0; y < b->h; y++) memcpy(px + (size_t)y * b->w, b->px + (size_t)y * b->stride, (size_t)b->w * 4);
+    }
+    free(g->icon);
+    g->icon = px, g->icon_w = b ? b->w : 0, g->icon_h = b ? b->h : 0;
+    return gm_win(g, GM_WIN_ICON, 0, 0, NULL, NULL);
+}
+#endif
 
 int goome_window_size(goome *g, int w, int h)
 {
@@ -16645,6 +16677,7 @@ static int tb_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_GET_STATE: *ra = tb.state; return GOOME_OK;
     case GM_WIN_DRAG: return GOOME_OK;
     case GM_WIN_SHOW: tb.shown = a; return GOOME_OK;
+    case GM_WIN_ICON: return GOOME_OK;
     }
     return GOOME_EARG;
 }
@@ -17929,14 +17962,14 @@ enum {
     X11_A_PROTOCOLS, X11_A_DELETE, X11_A_PING, X11_A_NAME, X11_A_UTF8, X11_A_CLIPBOARD, X11_A_TARGETS, X11_A_SEL, X11_A_DND,
     X11_A_STATE, X11_A_MAXV, X11_A_MAXH, X11_A_FULL, X11_A_HIDDEN, X11_A_ABOVE, X11_A_MOVERESIZE, X11_A_CHANGE_STATE, X11_A_WM_STATE,
     X11_A_AWARE, X11_A_ENTER, X11_A_POSITION, X11_A_STATUS, X11_A_LEAVE, X11_A_DROP, X11_A_FINISHED, X11_A_DNDSEL, X11_A_TYPELIST,
-    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_N
+    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_ICON, X11_A_N
 };
 static const char *x11_anames[X11_A_N] = {
     "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_NET_WM_NAME", "UTF8_STRING", "CLIPBOARD", "TARGETS", "GOOME_SEL", "GOOME_DND",
     "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_HIDDEN",
     "_NET_WM_STATE_ABOVE", "_NET_WM_MOVERESIZE", "WM_CHANGE_STATE", "WM_STATE", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus",
     "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "INCR",
-    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8"};
+    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8", "_NET_WM_ICON"};
 
 typedef struct {
     x11_dpy *dpy;
@@ -18067,6 +18100,22 @@ static void x11_win_title(goome *g, x11_win *w)
 {
     X11.StoreName(w->dpy, w->win, g->title);
     X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_NAME], w->a[X11_A_UTF8], 8, 0, (const unsigned char *)g->title, (int)strlen(g->title));
+}
+
+static int x11_win_icon(goome *g, x11_win *w)
+{
+    if (!g->icon) {
+        X11.DeleteProperty(w->dpy, w->win, w->a[X11_A_ICON]);
+        return GOOME_OK;
+    }
+    size_t n = (size_t)g->icon_w * g->icon_h;
+    unsigned long *d = malloc((n + 2) * sizeof(*d));
+    if (!d) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+    d[0] = (unsigned long)g->icon_w, d[1] = (unsigned long)g->icon_h;
+    for (size_t i = 0; i < n; i++) d[i + 2] = gm_unpremul(g->icon[i]);
+    X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_ICON], X11_XA_CARDINAL, 32, 0, (unsigned char *)d, (int)(n + 2));
+    free(d);
+    return GOOME_OK;
 }
 
 static void x11_win_send(x11_win *w, x11_xid to, x11_xid win, int type, long a, long b, long c, long d, long e)
@@ -18568,6 +18617,11 @@ static int x11_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a) X11.MapRaised(w->dpy, w->win), w->mapped = 1;
         else X11.UnmapWindow(w->dpy, w->win), w->mapped = 0;
         break;
+    case GM_WIN_ICON: {
+        int e = x11_win_icon(g, w);
+        X11.Flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     X11.Flush(w->dpy);
@@ -19513,6 +19567,29 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN
 AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
 ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+
+xdg_toplevel_icon_v1:
+Copyright © 2023-2024 Matthias Klumpp
+Copyright ©      2024 David Edmundson
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 */
 #ifndef GM_WL_PROTO_H
 #define GM_WL_PROTO_H
@@ -23893,6 +23970,158 @@ zwp_text_input_manager_v3_get_text_input(struct zwp_text_input_manager_v3 *zwp_t
 	return (struct zwp_text_input_v3 *) id;
 }
 
+struct wl_buffer;
+struct xdg_toplevel;
+struct xdg_toplevel_icon_manager_v1;
+struct xdg_toplevel_icon_v1;
+
+#ifndef XDG_TOPLEVEL_ICON_MANAGER_V1_INTERFACE
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_INTERFACE
+
+extern const struct wl_interface gm_xdg_toplevel_icon_manager_v1_interface;
+#endif
+#ifndef XDG_TOPLEVEL_ICON_V1_INTERFACE
+#define XDG_TOPLEVEL_ICON_V1_INTERFACE
+
+extern const struct wl_interface gm_xdg_toplevel_icon_v1_interface;
+#endif
+
+struct xdg_toplevel_icon_manager_v1_listener {
+
+	void (*icon_size)(void *data,
+			  struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1,
+			  int32_t size);
+
+	void (*done)(void *data,
+		     struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1);
+};
+
+static inline int
+xdg_toplevel_icon_manager_v1_add_listener(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1,
+					  const struct xdg_toplevel_icon_manager_v1_listener *listener, void *data)
+{
+	return wl_proxy_add_listener((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+				     (void (**)(void)) listener, data);
+}
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY 0
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON 1
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON 2
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_ICON_SIZE_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DONE_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON_SINCE_VERSION 1
+
+static inline void
+xdg_toplevel_icon_manager_v1_set_user_data(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1, void *user_data)
+{
+	wl_proxy_set_user_data((struct wl_proxy *) xdg_toplevel_icon_manager_v1, user_data);
+}
+
+static inline void *
+xdg_toplevel_icon_manager_v1_get_user_data(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	return wl_proxy_get_user_data((struct wl_proxy *) xdg_toplevel_icon_manager_v1);
+}
+
+static inline uint32_t
+xdg_toplevel_icon_manager_v1_get_version(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	return wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1);
+}
+
+static inline void
+xdg_toplevel_icon_manager_v1_destroy(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), WL_MARSHAL_FLAG_DESTROY);
+}
+
+static inline struct xdg_toplevel_icon_v1 *
+xdg_toplevel_icon_manager_v1_create_icon(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	struct wl_proxy *id;
+
+	id = wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON, &gm_xdg_toplevel_icon_v1_interface, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), 0, NULL);
+
+	return (struct xdg_toplevel_icon_v1 *) id;
+}
+
+static inline void
+xdg_toplevel_icon_manager_v1_set_icon(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1, struct xdg_toplevel *toplevel, struct xdg_toplevel_icon_v1 *icon)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), 0, toplevel, icon);
+}
+
+#ifndef XDG_TOPLEVEL_ICON_V1_ERROR_ENUM
+#define XDG_TOPLEVEL_ICON_V1_ERROR_ENUM
+enum xdg_toplevel_icon_v1_error {
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_INVALID_BUFFER = 1,
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_IMMUTABLE = 2,
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_NO_BUFFER = 3,
+};
+#endif
+
+#define XDG_TOPLEVEL_ICON_V1_DESTROY 0
+#define XDG_TOPLEVEL_ICON_V1_SET_NAME 1
+#define XDG_TOPLEVEL_ICON_V1_ADD_BUFFER 2
+
+#define XDG_TOPLEVEL_ICON_V1_DESTROY_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_V1_SET_NAME_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_V1_ADD_BUFFER_SINCE_VERSION 1
+
+static inline void
+xdg_toplevel_icon_v1_set_user_data(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, void *user_data)
+{
+	wl_proxy_set_user_data((struct wl_proxy *) xdg_toplevel_icon_v1, user_data);
+}
+
+static inline void *
+xdg_toplevel_icon_v1_get_user_data(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	return wl_proxy_get_user_data((struct wl_proxy *) xdg_toplevel_icon_v1);
+}
+
+static inline uint32_t
+xdg_toplevel_icon_v1_get_version(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	return wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1);
+}
+
+static inline void
+xdg_toplevel_icon_v1_destroy(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_DESTROY, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), WL_MARSHAL_FLAG_DESTROY);
+}
+
+static inline void
+xdg_toplevel_icon_v1_set_name(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, const char *icon_name)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_SET_NAME, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), 0, icon_name);
+}
+
+static inline void
+xdg_toplevel_icon_v1_add_buffer(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, struct wl_buffer *buffer, int32_t scale)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_ADD_BUFFER, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), 0, buffer, scale);
+}
+
 extern const struct wl_interface gm_wl_buffer_interface;
 extern const struct wl_interface gm_wl_callback_interface;
 extern const struct wl_interface gm_wl_data_device_interface;
@@ -24764,6 +24993,48 @@ static const struct wl_message zwp_text_input_manager_v3_requests[] = {
 GM_WL_PRIVATE const struct wl_interface gm_zwp_text_input_manager_v3_interface = {
 	"zwp_text_input_manager_v3", 1,
 	2, zwp_text_input_manager_v3_requests,
+	0, NULL,
+};
+
+extern const struct wl_interface gm_wl_buffer_interface;
+extern const struct wl_interface gm_xdg_toplevel_interface;
+extern const struct wl_interface gm_xdg_toplevel_icon_v1_interface;
+
+static const struct wl_interface *gm_xdg_toplevel_icon_v1_types[] = {
+	NULL,
+	&gm_xdg_toplevel_icon_v1_interface,
+	&gm_xdg_toplevel_interface,
+	&gm_xdg_toplevel_icon_v1_interface,
+	&gm_wl_buffer_interface,
+	NULL,
+};
+
+static const struct wl_message xdg_toplevel_icon_manager_v1_requests[] = {
+	{ "destroy", "", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "create_icon", "n", gm_xdg_toplevel_icon_v1_types + 1 },
+	{ "set_icon", "o?o", gm_xdg_toplevel_icon_v1_types + 2 },
+};
+
+static const struct wl_message xdg_toplevel_icon_manager_v1_events[] = {
+	{ "icon_size", "i", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "done", "", gm_xdg_toplevel_icon_v1_types + 0 },
+};
+
+GM_WL_PRIVATE const struct wl_interface gm_xdg_toplevel_icon_manager_v1_interface = {
+	"xdg_toplevel_icon_manager_v1", 1,
+	3, xdg_toplevel_icon_manager_v1_requests,
+	2, xdg_toplevel_icon_manager_v1_events,
+};
+
+static const struct wl_message xdg_toplevel_icon_v1_requests[] = {
+	{ "destroy", "", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "set_name", "s", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "add_buffer", "oi", gm_xdg_toplevel_icon_v1_types + 4 },
+};
+
+GM_WL_PRIVATE const struct wl_interface gm_xdg_toplevel_icon_v1_interface = {
+	"xdg_toplevel_icon_v1", 1,
+	3, xdg_toplevel_icon_v1_requests,
 	0, NULL,
 };
 
@@ -25754,6 +26025,9 @@ typedef struct {
     struct wl_data_device *dd;
     struct wp_fractional_scale_manager_v1 *fsm;
     struct wp_viewporter *vp;
+    struct xdg_toplevel_icon_manager_v1 *icm;
+    struct xdg_toplevel_icon_v1 *icon;
+    wl_shmbuf icon_buf;
     uint32_t comp_v, ddm_v;
     struct {
         struct wl_output *o;
@@ -26479,6 +26753,8 @@ static void wl_win_reg(void *d, struct wl_registry *r, uint32_t name, const char
         w->fsm = wl_registry_bind(r, name, &gm_wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, "wp_viewporter") && !w->vp)
         w->vp = wl_registry_bind(r, name, &gm_wp_viewporter_interface, 1);
+    else if (!strcmp(iface, "xdg_toplevel_icon_manager_v1") && !w->icm)
+        w->icm = wl_registry_bind(r, name, &gm_xdg_toplevel_icon_manager_v1_interface, 1);
     else if (!strcmp(iface, "wl_output")) {
         int i = 0;
         while (i < w->nouts && w->outs[i].o) i++;
@@ -26511,8 +26787,44 @@ static int wl_win_pump(wl_win *w, int ms)
     return 0;
 }
 
+static void wl_win_icon_drop(wl_win *w)
+{
+    if (w->icon) xdg_toplevel_icon_v1_destroy(w->icon);
+    w->icon = NULL;
+    wl_free_shm(&w->icon_buf);
+}
+
+static int wl_win_icon(wl_win *w, int commit)
+{
+    goome *g = w->g;
+    if (!w->icm) return gm_fail(g, GOOME_ENOTSUP, "this compositor has no xdg-toplevel-icon, the icon comes from the app id and its .desktop file");
+    if (!w->top) return GOOME_OK;
+    struct xdg_toplevel_icon_v1 *old = w->icon;
+    wl_shmbuf ob = w->icon_buf;
+    w->icon = NULL;
+    memset(&w->icon_buf, 0, sizeof(w->icon_buf));
+    int e = GOOME_OK;
+    if (g->icon) {
+        int side = g->icon_w > g->icon_h ? g->icon_w : g->icon_h, x0 = (side - g->icon_w) / 2, y0 = (side - g->icon_h) / 2;
+        if (wl_make_shm(w->shm, &w->icon_buf, side, side, side * 4, WL_SHM_FORMAT_ARGB8888)) {
+            uint32_t *px = w->icon_buf.data;
+            memset(px, 0, w->icon_buf.size);
+            for (int y = 0; y < g->icon_h; y++) memcpy(px + (size_t)(y + y0) * side + x0, g->icon + (size_t)y * g->icon_w, (size_t)g->icon_w * 4);
+            w->icon = xdg_toplevel_icon_manager_v1_create_icon(w->icm);
+            xdg_toplevel_icon_v1_add_buffer(w->icon, w->icon_buf.buf, 1);
+        } else
+            e = gm_fail(g, GOOME_ENOMEM, "no shared memory for the icon");
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(w->icm, w->top, w->icon);
+    if (commit) wl_surface_commit(w->surf);
+    if (old) xdg_toplevel_icon_v1_destroy(old);
+    wl_free_shm(&ob);
+    return e;
+}
+
 static void wl_win_unmap(wl_win *w)
 {
+    wl_win_icon_drop(w);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);
     if (w->xs) xdg_surface_destroy(w->xs);
@@ -26542,6 +26854,7 @@ static int wl_win_map(wl_win *w)
     xdg_toplevel_add_listener(w->top, &wl_wt_listener, w);
     xdg_toplevel_set_title(w->top, g->title);
     xdg_toplevel_set_app_id(w->top, g->title);
+    if (g->icon && w->icm) wl_win_icon(w, 0);
     if (w->decm) {
         w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(w->decm, w->top);
         zxdg_toplevel_decoration_v1_add_listener(w->deco, &wl_wd_listener, w);
@@ -26701,6 +27014,11 @@ static int wl_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a && !w->surf) return wl_win_map(w);
         if (!a && w->surf) wl_win_unmap(w);
         break;
+    case GM_WIN_ICON: {
+        int e = wl_win_icon(w, 1);
+        wl_display_flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     wl_display_flush(w->dpy);
@@ -26830,6 +27148,7 @@ static void wl_win_close(goome *g)
         if (w->decm) zxdg_decoration_manager_v1_destroy(w->decm);
         if (w->fsm) wp_fractional_scale_manager_v1_destroy(w->fsm);
         if (w->vp) wp_viewporter_destroy(w->vp);
+        if (w->icm) xdg_toplevel_icon_manager_v1_destroy(w->icm);
         if (w->wm) xdg_wm_base_destroy(w->wm);
         if (w->shm) wl_shm_destroy(w->shm);
         if (w->comp) wl_compositor_destroy(w->comp);
@@ -28862,6 +29181,7 @@ typedef struct {
     int ndrop;
     gm_hotkey hk[GM_MAX_HK];
     int nreg, grab;
+    HICON icon;
 } w32_win;
 
 static struct {
@@ -29480,6 +29800,30 @@ static void w32w_title(w32_win *w)
     SetWindowTextW(w->win, t);
 }
 
+static int w32w_icon(goome *g, w32_win *w)
+{
+    HICON ic = NULL;
+    if (g->icon) {
+        int iw = g->icon_w, ih = g->icon_h, mrow = ((iw + 31) / 32) * 4;
+        size_t n = sizeof(BITMAPINFOHEADER) + (size_t)iw * ih * 4 + (size_t)mrow * ih;
+        unsigned char *res = calloc(1, n);
+        if (!res) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        BITMAPINFOHEADER *bi = (BITMAPINFOHEADER *)res;
+        bi->biSize = sizeof(*bi), bi->biWidth = iw, bi->biHeight = ih * 2, bi->biPlanes = 1, bi->biBitCount = 32;
+        uint32_t *px = (uint32_t *)(res + sizeof(*bi));
+        for (int y = 0; y < ih; y++)
+            for (int x = 0; x < iw; x++) px[(size_t)(ih - 1 - y) * iw + x] = gm_unpremul(g->icon[(size_t)y * iw + x]);
+        ic = CreateIconFromResourceEx(res, (DWORD)n, TRUE, 0x00030000, iw, ih, LR_DEFAULTCOLOR);
+        free(res);
+        if (!ic) return gm_fail(g, GOOME_EARG, "windows didnt take the icon (error %lu)", GetLastError());
+    }
+    SendMessageW(w->win, WM_SETICON, ICON_BIG, (LPARAM)ic);
+    SendMessageW(w->win, WM_SETICON, ICON_SMALL, (LPARAM)ic);
+    if (w->icon) DestroyIcon(w->icon);
+    w->icon = ic;
+    return GOOME_OK;
+}
+
 static const gm_ov *w32w_table(void);
 
 static int w32w_open(goome *g)
@@ -29786,6 +30130,7 @@ static int w32w_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_SHOW:
         ShowWindow(w->win, a ? SW_SHOW : SW_HIDE);
         return GOOME_OK;
+    case GM_WIN_ICON: return w32w_icon(g, w);
     }
     return gm_fail(g, GOOME_ENOTSUP, "win32 cant do window op %d", op);
 }
@@ -29810,6 +30155,7 @@ static void w32w_close(goome *g)
             SetWindowLongPtrW(w->win, GWLP_USERDATA, 0);
             DestroyWindow(w->win);
         }
+        if (w->icon) DestroyIcon(w->icon);
         if (w->dc) w32x.gdi.del_dc(w->dc);
         if (w->bmp) w32x.gdi.del_obj(w->bmp);
         if (w->cdc) w32x.gdi.del_dc(w->cdc);
@@ -31505,6 +31851,25 @@ static void mac_wstate(mac_win *w, int st)
     }
 }
 
+static int mac_wicon(goome *g, mac_win *w)
+{
+    if (!g->icon) {
+        mac_vi(mac_app(), "setApplicationIconImage:", NULL);
+        return GOOME_OK;
+    }
+    void *ctx = mac.CGBitmapContextCreate(g->icon, (size_t)g->icon_w, (size_t)g->icon_h, 8, (size_t)g->icon_w * 4, w->rgb, 2 | (2 << 12));
+    void *img = ctx ? mac.CGBitmapContextCreateImage(ctx) : NULL;
+    if (ctx) mac.CGContextRelease(ctx);
+    if (!img) return gm_fail(g, GOOME_ENOMEM, "coregraphics couldnt make the icon image");
+    mac_sz sz = {g->icon_w, g->icon_h};
+    mac_id ns = ((mac_id(*)(mac_id, mac_sel, void *, mac_sz))mac.msg)(mac_i(mac_c("NSImage"), "alloc"), mac_s("initWithCGImage:size:"), img, sz);
+    mac.CGImageRelease(img);
+    if (!ns) return gm_fail(g, GOOME_ENOMEM, "appkit couldnt make the icon image");
+    mac_vi(mac_app(), "setApplicationIconImage:", ns);
+    mac_v(ns, "release");
+    return GOOME_OK;
+}
+
 static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
 {
     mac_win *w = g->ov_priv;
@@ -31566,6 +31931,7 @@ static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
         } else
             mac_vi(w->win, "orderOut:", NULL);
         break;
+    case GM_WIN_ICON: e = mac_wicon(g, w); break;
     default: e = gm_fail(g, GOOME_ENOTSUP, "macos cant do window op %d", op);
     }
     mac.pool_pop(pool);

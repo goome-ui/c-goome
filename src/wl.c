@@ -1062,6 +1062,9 @@ typedef struct {
     struct wl_data_device *dd;
     struct wp_fractional_scale_manager_v1 *fsm;
     struct wp_viewporter *vp;
+    struct xdg_toplevel_icon_manager_v1 *icm;
+    struct xdg_toplevel_icon_v1 *icon;
+    wl_shmbuf icon_buf;
     uint32_t comp_v, ddm_v;
     struct {
         struct wl_output *o;
@@ -1787,6 +1790,8 @@ static void wl_win_reg(void *d, struct wl_registry *r, uint32_t name, const char
         w->fsm = wl_registry_bind(r, name, &gm_wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, "wp_viewporter") && !w->vp)
         w->vp = wl_registry_bind(r, name, &gm_wp_viewporter_interface, 1);
+    else if (!strcmp(iface, "xdg_toplevel_icon_manager_v1") && !w->icm)
+        w->icm = wl_registry_bind(r, name, &gm_xdg_toplevel_icon_manager_v1_interface, 1);
     else if (!strcmp(iface, "wl_output")) {
         int i = 0;
         while (i < w->nouts && w->outs[i].o) i++;
@@ -1819,8 +1824,44 @@ static int wl_win_pump(wl_win *w, int ms)
     return 0;
 }
 
+static void wl_win_icon_drop(wl_win *w)
+{
+    if (w->icon) xdg_toplevel_icon_v1_destroy(w->icon);
+    w->icon = NULL;
+    wl_free_shm(&w->icon_buf);
+}
+
+static int wl_win_icon(wl_win *w, int commit)
+{
+    goome *g = w->g;
+    if (!w->icm) return gm_fail(g, GOOME_ENOTSUP, "this compositor has no xdg-toplevel-icon, the icon comes from the app id and its .desktop file");
+    if (!w->top) return GOOME_OK;
+    struct xdg_toplevel_icon_v1 *old = w->icon;
+    wl_shmbuf ob = w->icon_buf;
+    w->icon = NULL;
+    memset(&w->icon_buf, 0, sizeof(w->icon_buf));
+    int e = GOOME_OK;
+    if (g->icon) {
+        int side = g->icon_w > g->icon_h ? g->icon_w : g->icon_h, x0 = (side - g->icon_w) / 2, y0 = (side - g->icon_h) / 2;
+        if (wl_make_shm(w->shm, &w->icon_buf, side, side, side * 4, WL_SHM_FORMAT_ARGB8888)) {
+            uint32_t *px = w->icon_buf.data;
+            memset(px, 0, w->icon_buf.size);
+            for (int y = 0; y < g->icon_h; y++) memcpy(px + (size_t)(y + y0) * side + x0, g->icon + (size_t)y * g->icon_w, (size_t)g->icon_w * 4);
+            w->icon = xdg_toplevel_icon_manager_v1_create_icon(w->icm);
+            xdg_toplevel_icon_v1_add_buffer(w->icon, w->icon_buf.buf, 1);
+        } else
+            e = gm_fail(g, GOOME_ENOMEM, "no shared memory for the icon");
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(w->icm, w->top, w->icon);
+    if (commit) wl_surface_commit(w->surf);
+    if (old) xdg_toplevel_icon_v1_destroy(old);
+    wl_free_shm(&ob);
+    return e;
+}
+
 static void wl_win_unmap(wl_win *w)
 {
+    wl_win_icon_drop(w);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);
     if (w->xs) xdg_surface_destroy(w->xs);
@@ -1850,6 +1891,7 @@ static int wl_win_map(wl_win *w)
     xdg_toplevel_add_listener(w->top, &wl_wt_listener, w);
     xdg_toplevel_set_title(w->top, g->title);
     xdg_toplevel_set_app_id(w->top, g->title);
+    if (g->icon && w->icm) wl_win_icon(w, 0);
     if (w->decm) {
         w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(w->decm, w->top);
         zxdg_toplevel_decoration_v1_add_listener(w->deco, &wl_wd_listener, w);
@@ -2009,6 +2051,11 @@ static int wl_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a && !w->surf) return wl_win_map(w);
         if (!a && w->surf) wl_win_unmap(w);
         break;
+    case GM_WIN_ICON: {
+        int e = wl_win_icon(w, 1);
+        wl_display_flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     wl_display_flush(w->dpy);
@@ -2138,6 +2185,7 @@ static void wl_win_close(goome *g)
         if (w->decm) zxdg_decoration_manager_v1_destroy(w->decm);
         if (w->fsm) wp_fractional_scale_manager_v1_destroy(w->fsm);
         if (w->vp) wp_viewporter_destroy(w->vp);
+        if (w->icm) xdg_toplevel_icon_manager_v1_destroy(w->icm);
         if (w->wm) xdg_wm_base_destroy(w->wm);
         if (w->shm) wl_shm_destroy(w->shm);
         if (w->comp) wl_compositor_destroy(w->comp);

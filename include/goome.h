@@ -252,6 +252,7 @@ int goome_bitmap_load_mem(const void *data, size_t n, goome_bitmap *out);
 const char *goome_bitmap_error(void); // why the last load failed
 int goome_bitmap_from_argb(const uint32_t *argb, int w, int h, goome_bitmap *out); // plain argb in, copied
 void goome_bitmap_free(goome_bitmap *b);
+int goome_window_icon(goome *g, const goome_bitmap *b); // copied, NULL = back to the default. wayland needs xdg-toplevel-icon, macos sets it for the whole app
 void goome_draw_bitmap(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, goome_radii r, uint32_t tint);
 void goome_draw_bitmap_part(goome_canvas *c, const goome_bitmap *b, int sx, int sy, int sw, int sh, double x, double y, double w, double h, uint32_t tint);
 void goome_draw_bitmap_nine(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, double l, double t, double r, double bm); // l t r bm = border sizes in bitmap px

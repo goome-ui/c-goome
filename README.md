@@ -421,7 +421,7 @@ For more control than <code>goome_open_app</code> set <code>.mode = GOOME_MODE_W
 <p align="center">
 The window is monitor 0, so all your overlay code keeps working. <code>goome_begin(g, 0)</code> gives you the client area, positions are relative to its top left, and a resize or a DPI change sends <code>GOOME_MONITORS</code>. The whole window takes clicks and the keyboard is on while its focused.<br> <br>
 New events: <code>GOOME_CLOSE</code> (close button, alt+f4, cmd+w). goome won't close the window itself, so you can still ask "save first?". Then <code>GOOME_FOCUS</code> and <code>GOOME_DROP</code> for files dropped on it (<code>goome_drop_path</code> has the full path).<br> <br>
-<code>goome_window_title</code>, <code>_size</code>, <code>_pos</code>, <code>_state</code> (minimize, maximize, fullscreen), <code>_show</code> and <code>_drag</code> (start a native move or resize from a click, for your own title bar). Plus <code>goome_cursor</code> and <code>goome_clipboard_set</code> / <code>_get</code>.<br> <br>
+<code>goome_window_title</code>, <code>_size</code>, <code>_pos</code>, <code>_state</code> (minimize, maximize, fullscreen), <code>_show</code>, <code>_drag</code> (start a native move or resize from a click, for your own title bar) and <code>_icon</code> (from a <code>goome_bitmap</code>, wayland only where the compositor has xdg-toplevel-icon). Plus <code>goome_cursor</code> and <code>goome_clipboard_set</code> / <code>_get</code>.<br> <br>
 For two windows open two goome handles, each one is its own window. Hotkeys and grabs work like in overlay mode.
 </p>
 </details>

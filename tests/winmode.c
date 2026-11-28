@@ -7,6 +7,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <dlfcn.h>
 #endif
 
 static int fails;
@@ -95,6 +97,53 @@ static void pump(goome *g, int ms)
     while (goome_now_ms() < end) gp(g, &ev, 10);
 }
 
+#ifdef _WIN32
+static int icon_check(HICON ic, char *num, size_t n)
+{
+    HMODULE gdi = LoadLibraryA("gdi32.dll");
+    int(WINAPI * get_obj)(HANDLE, int, LPVOID) = gdi ? (int(WINAPI *)(HANDLE, int, LPVOID))(void (*)(void))GetProcAddress(gdi, "GetObjectW") : NULL;
+    int(WINAPI * get_bits)(HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT) =
+        gdi ? (int(WINAPI *)(HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT))(void (*)(void))GetProcAddress(gdi, "GetDIBits") : NULL;
+    BOOL(WINAPI * del)(HGDIOBJ) = gdi ? (BOOL(WINAPI *)(HGDIOBJ))(void (*)(void))GetProcAddress(gdi, "DeleteObject") : NULL;
+    ICONINFO ii;
+    BITMAP bm;
+    if (!get_obj || !get_bits || !del) return snprintf(num, n, "no gdi32"), 0;
+    if (!ic || !GetIconInfo(ic, &ii)) return snprintf(num, n, "no icon"), 0;
+    int ok = ii.hbmColor && get_obj(ii.hbmColor, sizeof(bm), &bm) && bm.bmWidth == 24 && bm.bmHeight == 16;
+    uint32_t row[24] = {0};
+    if (ok) {
+        BITMAPINFO bi;
+        memset(&bi, 0, sizeof(bi));
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader), bi.bmiHeader.biWidth = 24, bi.bmiHeader.biHeight = -16, bi.bmiHeader.biPlanes = 1, bi.bmiHeader.biBitCount = 32;
+        HDC dc = GetDC(NULL);
+        ok = get_bits(dc, ii.hbmColor, 0, 1, row, &bi, DIB_RGB_COLORS) == 1;
+        ReleaseDC(NULL, dc);
+    }
+    snprintf(num, n, "%ldx%ld %08x %08x", ok ? bm.bmWidth : 0L, ok ? bm.bmHeight : 0L, row[0], row[23]);
+    if (ii.hbmColor) del(ii.hbmColor);
+    if (ii.hbmMask) del(ii.hbmMask);
+    return ok && row[0] == 0xFFE5484Du && (row[23] >> 24) == 0x80;
+}
+#elif defined(__APPLE__)
+typedef struct {
+    double w, h;
+} icon_sz;
+
+static int icon_check(char *num, size_t n)
+{
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
+    if (!cls || !sel || !msg) return snprintf(num, n, "no objc"), 0;
+    void *app = ((void *(*)(void *, void *))msg)(cls("NSApplication"), sel("sharedApplication"));
+    void *img = app ? ((void *(*)(void *, void *))msg)(app, sel("applicationIconImage")) : NULL;
+    icon_sz sz = {0, 0};
+    if (img) sz = ((icon_sz(*)(void *, void *))msg)(img, sel("size"));
+    snprintf(num, n, "%.0fx%.0f", sz.w, sz.h);
+    return sz.w == 24 && sz.h == 16;
+}
+#endif
+
 static void checks(goome *g, const char *kind)
 {
     char buf[128], num[64];
@@ -120,6 +169,31 @@ static void checks(goome *g, const char *kind)
     say("cursor %s", goome_strerror(e), e == GOOME_OK && goome_cursor_shape(g) == GOOME_CURSOR_IBEAM);
 
     say("title %s", goome_strerror(goome_window_title(g, "goome winmode")), 1);
+
+    uint32_t ipx[24 * 16];
+    for (int i = 0; i < 24 * 16; i++) ipx[i] = i % 24 < 12 ? 0xFFE5484Du : 0x802F7BF6u;
+    goome_bitmap ib;
+    goome_bitmap_from_argb(ipx, 24, 16, &ib);
+    e = goome_window_icon(g, &ib);
+    goome_bitmap_free(&ib);
+    pump(g, 100);
+#ifdef _WIN32
+    HWND hw = FindWindowA(NULL, "goome winmode");
+    HICON big = hw ? (HICON)SendMessageW(hw, WM_GETICON, ICON_BIG, 0) : NULL, small = hw ? (HICON)SendMessageW(hw, WM_GETICON, ICON_SMALL, 0) : NULL;
+    int iok = icon_check(big, num, sizeof(num));
+    say("icon %s", num, e == GOOME_OK && iok && small == big);
+    e = goome_window_icon(g, NULL);
+    say("icon reset %s", goome_strerror(e), e == GOOME_OK && !SendMessageW(hw, WM_GETICON, ICON_BIG, 0));
+#elif defined(__APPLE__)
+    int iok = icon_check(num, sizeof(num));
+    say("icon %s", num, e == GOOME_OK && iok);
+    e = goome_window_icon(g, NULL);
+    icon_check(num, sizeof(num));
+    say("icon reset %s", num, e == GOOME_OK && strcmp(num, "24x16"));
+#else
+    say("icon %s", goome_strerror(e), e == GOOME_OK || e == GOOME_ENOTSUP);
+    goome_window_icon(g, NULL);
+#endif
 
     e = goome_window_size(g, 700, 460);
     int ok = e == GOOME_OK && wait_for(g, GOOME_MONITORS, 3000, NULL);

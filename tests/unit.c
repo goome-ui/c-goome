@@ -422,6 +422,7 @@ static void offscreen(void)
     CHECK(goome_window_size(g, 320, 160) == GOOME_OK && goome_monitors(g, &m, 1) == 1 && m.area.w == 320);
     CHECK(goome_window_title(g, "renamed") == GOOME_OK && goome_monitors(g, &m, 1) == 1 && !strcmp(m.name, "renamed"));
     CHECK(goome_window_pos(g, NULL, NULL, 0) == GOOME_ENOTSUP);
+    CHECK(goome_window_icon(g, NULL) == GOOME_ENOTSUP);
 
     char buf[8];
     CHECK(goome_clipboard_get(g, buf, sizeof(buf)) == 0 && buf[0] == 0);
@@ -581,6 +582,19 @@ static void window_mode(void)
     CHECK(goome_window_state(g, GOOME_STATE_MAXIMIZED) == GOOME_OK && goome_window_get_state(g) == GOOME_STATE_MAXIMIZED);
     CHECK(goome_window_state(g, 9) == GOOME_EARG);
     CHECK(goome_window_drag(g, GOOME_EDGE_LEFT) == GOOME_OK && goome_window_show(g, 1) == GOOME_OK);
+    uint32_t ic[6] = {0xFFE5484Du, 0x802F7BF6u, 0, 0xFF45B934u, 0x40FFFFFFu, 0xFF000000u};
+    goome_bitmap ib, bad;
+    CHECK(goome_bitmap_from_argb(ic, 3, 2, &ib) == GOOME_OK);
+    CHECK(goome_window_icon(g, &ib) == GOOME_OK && goome_window_icon(g, NULL) == GOOME_OK && goome_window_icon(g, &ib) == GOOME_OK);
+    bad = ib, bad.w = 0;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.px = NULL;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.stride = 2;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.w = 1025;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG && goome_window_icon(NULL, &ib) == GOOME_EARG);
+    goome_bitmap_free(&ib);
     char buf[32];
     CHECK(goome_clipboard_set(g, "copied") == GOOME_OK && goome_clipboard_get(g, buf, sizeof(buf)) == 6 && !strcmp(buf, "copied"));
     CHECK(goome_cursor(g, GOOME_CURSOR_RESIZE_EW) == GOOME_OK && goome_cursor_shape(g) == GOOME_CURSOR_RESIZE_EW);
@@ -613,6 +627,7 @@ static void window_mode(void)
     if (!g) return;
     CHECK(goome_mode(g) == GOOME_MODE_OVERLAY && !(goome_caps(g) & GOOME_CAP_WINDOW));
     CHECK(goome_window_title(g, "x") == GOOME_ENOTSUP && goome_window_get_state(g) == GOOME_ENOTSUP);
+    CHECK(goome_window_icon(g, NULL) == GOOME_ENOTSUP);
     CHECK(goome_drop_path(g) == NULL);
     goome_close(g);
 #ifdef __linux__

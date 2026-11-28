@@ -1556,6 +1556,25 @@ static void mac_wstate(mac_win *w, int st)
     }
 }
 
+static int mac_wicon(goome *g, mac_win *w)
+{
+    if (!g->icon) {
+        mac_vi(mac_app(), "setApplicationIconImage:", NULL);
+        return GOOME_OK;
+    }
+    void *ctx = mac.CGBitmapContextCreate(g->icon, (size_t)g->icon_w, (size_t)g->icon_h, 8, (size_t)g->icon_w * 4, w->rgb, 2 | (2 << 12));
+    void *img = ctx ? mac.CGBitmapContextCreateImage(ctx) : NULL;
+    if (ctx) mac.CGContextRelease(ctx);
+    if (!img) return gm_fail(g, GOOME_ENOMEM, "coregraphics couldnt make the icon image");
+    mac_sz sz = {g->icon_w, g->icon_h};
+    mac_id ns = ((mac_id(*)(mac_id, mac_sel, void *, mac_sz))mac.msg)(mac_i(mac_c("NSImage"), "alloc"), mac_s("initWithCGImage:size:"), img, sz);
+    mac.CGImageRelease(img);
+    if (!ns) return gm_fail(g, GOOME_ENOMEM, "appkit couldnt make the icon image");
+    mac_vi(mac_app(), "setApplicationIconImage:", ns);
+    mac_v(ns, "release");
+    return GOOME_OK;
+}
+
 static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
 {
     mac_win *w = g->ov_priv;
@@ -1617,6 +1636,7 @@ static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
         } else
             mac_vi(w->win, "orderOut:", NULL);
         break;
+    case GM_WIN_ICON: e = mac_wicon(g, w); break;
     default: e = gm_fail(g, GOOME_ENOTSUP, "macos cant do window op %d", op);
     }
     mac.pool_pop(pool);

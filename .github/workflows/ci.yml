@@ -14,7 +14,7 @@ jobs:
       - name: deps
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq gcc-mingw-w64-x86-64 xvfb xdotool x11-xserver-utils x11-utils x11-apps imagemagick picom sway swaybg grim wtype xwayland libwayland-dev libxkbcommon0 python3-pil xsel xfwm4 wl-clipboard weston
+          sudo apt-get install -yq gcc-mingw-w64-x86-64 xvfb xdotool x11-xserver-utils x11-utils x11-apps imagemagick picom sway swaybg grim wtype xwayland libwayland-dev libxkbcommon0 python3-pil xsel xfwm4 wl-clipboard weston labwc
       - name: one file is up to date
         env:
           EVENT: ${{ github.event_name }}

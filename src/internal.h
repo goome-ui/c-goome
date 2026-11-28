@@ -44,7 +44,7 @@ typedef struct gm_ov {
     int (*grab)(struct goome *g, int on);
 } gm_ov;
 
-enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW };
+enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW, GM_WIN_ICON };
 
 typedef struct {
     int key, mods, id;
@@ -82,6 +82,8 @@ struct goome {
     uint32_t *dpx;
     int dw, dh, dirty, dx0, dy0, dx1, dy1;
     struct gm_ax_s *ax;
+    uint32_t *icon;
+    int icon_w, icon_h;
 };
 
 int gm_push(struct goome *g, const goome_event *e);
@@ -94,6 +96,7 @@ int gm_canvas_damage(const goome_canvas *c, int *x0, int *y0, int *x1, int *y1);
 void gm_canvas_clear(goome_canvas *c);
 const char *gm_env(const char *name);
 int gm_num(const char **p); // hand rolled, glibc 2.38 redirects the libc ones
+uint32_t gm_unpremul(uint32_t c);
 
 #ifndef GOOME_NO_DRAW
 typedef struct {

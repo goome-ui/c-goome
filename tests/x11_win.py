@@ -80,6 +80,14 @@ elif cmd == "drop":
         if t == 33 and b[5] == A("XdndFinished"): return b[8]
     fin = events(src, serve, 3)
     print("finished", "none" if fin is None else fin & 1)
+elif cmd == "icon":
+    x.XGetWindowProperty.argtypes = [V, U, U, ctypes.c_long, ctypes.c_long, I, U, ctypes.POINTER(U), ctypes.POINTER(I), ctypes.POINTER(U), ctypes.POINTER(U), ctypes.POINTER(V)]
+    t, f, n, left, data = U(), I(), U(), U(), V()
+    x.XGetWindowProperty(d, int(sys.argv[2]), A("_NET_WM_ICON"), 0, 1 << 20, 0, 6, ctypes.byref(t), ctypes.byref(f), ctypes.byref(n), ctypes.byref(left), ctypes.byref(data))
+    if not n.value or not data.value: print("none")
+    else:
+        v = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))
+        print("%d %d %08x %08x %d" % (v[0], v[1], v[2] & 0xFFFFFFFF, v[1 + v[0]] & 0xFFFFFFFF, n.value))
 elif cmd == "game":
     gx, gy, gw, gh = map(int, sys.argv[2:6])
     x.XSelectInput.argtypes = [V, U, ctypes.c_long]; x.XMapRaised.argtypes = [V, U]; x.XStoreName.argtypes = [V, U, ctypes.c_char_p]

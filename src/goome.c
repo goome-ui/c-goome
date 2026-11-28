@@ -467,6 +467,7 @@ void goome_close(goome *g)
     free(g->clip);
     free(g->hit);
     free(g->ime_q), free(g->ime_text);
+    free(g->icon);
     free(g);
 }
 
@@ -673,6 +674,33 @@ int goome_window_title(goome *g, const char *title)
     snprintf(g->title, sizeof(g->title), "%s", title);
     return gm_win(g, GM_WIN_TITLE, 0, 0, NULL, NULL);
 }
+
+uint32_t gm_unpremul(uint32_t c)
+{
+    uint32_t a = c >> 24;
+    if (!a) return 0;
+    if (a == 255) return c;
+    uint32_t r = ((c >> 16) & 255) * 255 + a / 2, gr = ((c >> 8) & 255) * 255 + a / 2, b = (c & 255) * 255 + a / 2;
+    r /= a, gr /= a, b /= a;
+    return a << 24 | (r > 255 ? 255 : r) << 16 | (gr > 255 ? 255 : gr) << 8 | (b > 255 ? 255 : b);
+}
+
+#ifndef GOOME_NO_DRAW
+int goome_window_icon(goome *g, const goome_bitmap *b)
+{
+    if (!g) return GOOME_EARG;
+    if (b && (!b->px || b->w <= 0 || b->h <= 0 || b->w > 1024 || b->h > 1024 || b->stride < b->w)) return gm_fail(g, GOOME_EARG, "the icon needs pixels, 1 to 1024 px a side");
+    uint32_t *px = NULL;
+    if (b) {
+        px = malloc((size_t)b->w * b->h * 4);
+        if (!px) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        for (int y = 0; y < b->h; y++) memcpy(px + (size_t)y * b->w, b->px + (size_t)y * b->stride, (size_t)b->w * 4);
+    }
+    free(g->icon);
+    g->icon = px, g->icon_w = b ? b->w : 0, g->icon_h = b ? b->h : 0;
+    return gm_win(g, GM_WIN_ICON, 0, 0, NULL, NULL);
+}
+#endif
 
 int goome_window_size(goome *g, int w, int h)
 {
