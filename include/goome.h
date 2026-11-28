@@ -454,7 +454,7 @@ int goome_ui_custom(goome_ui *u, const char *id, double w, double h, int flags, 
 goome_canvas *goome_ui_canvas(goome_ui *u); // goome_draw_* on it lands in the ui right here, clipped like the widgets
 double *goome_ui_store(goome_ui *u, const char *id, int n); // n doubles kept per id, zero the first time
 
-enum { GOOME_PRESET_DARK, GOOME_PRESET_LIGHT, GOOME_PRESET_MIDNIGHT, GOOME_PRESET_PAPER, GOOME_PRESET_MINT, GOOME_PRESET_HIGH_CONTRAST, GOOME_PRESET_ROSE, GOOME_PRESET_COUNT };
+enum { GOOME_PRESET_DARK, GOOME_PRESET_LIGHT, GOOME_PRESET_MIDNIGHT, GOOME_PRESET_PAPER, GOOME_PRESET_MINT, GOOME_PRESET_HIGH_CONTRAST, GOOME_PRESET_ROSE, GOOME_PRESET_SKY, GOOME_PRESET_COUNT };
 void goome_ui_theme_make(goome_theme *t, uint32_t accent, int dark, double radius);
 int goome_ui_theme_preset(goome_theme *t, int preset);
 void goome_ui_scale(goome_ui *u, double s);

@@ -6560,7 +6560,7 @@ void goome_ui_theme_make(goome_theme *t, uint32_t accent, int dark, double radiu
 int goome_ui_theme_preset(goome_theme *t, int preset)
 {
     if (!t || preset < 0 || preset >= GOOME_PRESET_COUNT) return GOOME_EARG;
-    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER) goome_ui_theme_light(t);
+    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER || preset == GOOME_PRESET_SKY) goome_ui_theme_light(t);
     else goome_ui_theme_dark(t);
     switch (preset) {
     case GOOME_PRESET_MIDNIGHT:
@@ -6582,6 +6582,10 @@ int goome_ui_theme_preset(goome_theme *t, int preset)
     case GOOME_PRESET_ROSE:
         t->bg = 0xFF1C1418, t->panel = 0xEE241A1F, t->border = 0x22FFD6E4, t->text = 0xFFF5E8EE, t->text_dim = 0xFFB09AA5, t->accent = 0xFFF27BA6;
         t->accent_text = 0xFF2A0D18, t->hover = 0xFF3A2A31, t->active = 0xFF46333C, t->input_bg = 0xFF2E2228, t->radius = 14;
+        break;
+    case GOOME_PRESET_SKY:
+        t->bg = 0xFFEEF4FA, t->panel = 0xF6FAFCFF, t->border = 0x261E3A5C, t->text = 0xFF15243A, t->text_dim = 0xFF5D6E85, t->accent = 0xFF2F7BF6;
+        t->accent_text = 0xFFFFFFFF, t->hover = 0xFFDCE7F3, t->active = 0xFFCBDAEB, t->input_bg = 0xFFE3ECF6, t->shadow = 0x3014325A, t->radius = 12;
         break;
     }
     return GOOME_OK;

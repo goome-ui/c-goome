@@ -2256,7 +2256,7 @@ static void anything(void)
     }
     CHECK(p.accent_text == 0xFFFFFFFFu);
     printf("preset hashes %08x\n", all);
-    CHECK(all == 0x315ea656u);
+    CHECK(all == 0x025826f2u);
 
     an_t k;
     if (!an_open(&k, AN_KIT)) return;
