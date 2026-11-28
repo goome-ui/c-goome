@@ -196,6 +196,13 @@ char *strrchr(const char *s, int c)
     }
 }
 
+size_t strspn(const char *s, const char *set)
+{
+    const char *p = s;
+    while (*p && strchr(set, *p)) p++;
+    return (size_t)(p - s);
+}
+
 char *strstr(const char *h, const char *n)
 {
     size_t k = strlen(n);
