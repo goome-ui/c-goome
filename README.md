@@ -496,7 +496,7 @@ All positions are logical coords. Canvases and grabs carry the scale to real pix
 | `goome_hotkey` | `goome_hotkey(g, "alt+h", 1)` grabs a key combo system wide |
 | `goome_capture` | grab a monitor or a rect of it, always 0xFFRRGGBB |
 | `goome_alpha_at` | is our overlay at this spot, for masking it out of grabs |
-| `goome_window_*` | title, size, position, minimize/maximize/fullscreen, show, native drag |
+| `goome_window_*` | title, size, position, minimize/maximize/fullscreen, show, native drag, icon |
 | `goome_cursor` / `goome_clipboard_*` | the mouse cursor shape and the clipboard |
 | `goome_push` / `goome_frame` / `goome_hit` / `goome_resize` | feed events in and read the frame out (offscreen, automation) |
 | `goome_pace` | frame timing helper for your loop |
