@@ -658,21 +658,22 @@ static int ui_vis(goome_ui *u, double x, double y, double w, double h)
 
 static uint32_t ui_col(goome_ui *u, uint32_t c) { return u->alpha < 1 ? ui_fade(c, u->alpha) : c; }
 
-static void ui_put(goome_ui *u, int type, double x, double y, double w, double h, goome_radii r, uint32_t c0, uint32_t c1, double e0, double e1)
+static ui_cmd *ui_put(goome_ui *u, int type, double x, double y, double w, double h, goome_radii r, uint32_t c0, uint32_t c1, double e0, double e1)
 {
-    if (!ui_vis(u, x - e0 - 2, y - e0 - 2, w + 2 * e0 + 4, h + 2 * e0 + 4)) return;
+    if (!ui_vis(u, x - e0 - 2, y - e0 - 2, w + 2 * e0 + 4, h + 2 * e0 + 4)) return NULL;
     ui_cmd *c = ui_cmd_new(u, type);
-    if (!c) return;
+    if (!c) return NULL;
     c->a[0] = x, c->a[1] = y, c->a[2] = w, c->a[3] = h, c->a[4] = e0, c->a[5] = e1;
     c->r = r, c->c0 = ui_col(u, c0), c->c1 = ui_col(u, c1);
+    return c;
 }
 static void ui_rect(goome_ui *u, ui_box b, double r, uint32_t col) { ui_put(u, UC_RECT, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, 0, 0); }
 static void ui_rrect(goome_ui *u, ui_box b, goome_radii r, uint32_t col) { ui_put(u, UC_RECT, b.x, b.y, b.w, b.h, r, col, 0, 0, 0); }
 static void ui_outline(goome_ui *u, ui_box b, double r, double w, uint32_t col) { ui_put(u, UC_LINE, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, w, 0); }
 static void ui_grad(goome_ui *u, ui_box b, goome_radii r, uint32_t from, uint32_t to, int side)
 {
-    ui_put(u, UC_GRAD, b.x, b.y, b.w, b.h, r, from, to, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_GRAD) u->cl->cmd[u->cl->n - 1].flag = side;
+    ui_cmd *c = ui_put(u, UC_GRAD, b.x, b.y, b.w, b.h, r, from, to, 0, 0);
+    if (c) c->flag = side;
 }
 static void ui_shadow(goome_ui *u, ui_box b, double r, double blur, uint32_t col) { ui_put(u, UC_SHADOW, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, blur, 0); }
 static void ui_rline(goome_ui *u, ui_box b, goome_radii r, double w, uint32_t col) { ui_put(u, UC_LINE, b.x, b.y, b.w, b.h, r, col, 0, w, 0); }
@@ -694,26 +695,20 @@ static void ui_ring(goome_ui *u, double cx, double cy, double r, double w, uint3
 static void ui_seg(goome_ui *u, double x0, double y0, double x1, double y1, double w, uint32_t col)
 {
     double x = ui_min(x0, x1), y = ui_min(y0, y1);
-    ui_put(u, UC_SEG, x, y, ui_abs(x1 - x0), ui_abs(y1 - y0), goome_radius(0), col, 0, w, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_SEG) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1;
-    }
+    ui_cmd *c = ui_put(u, UC_SEG, x, y, ui_abs(x1 - x0), ui_abs(y1 - y0), goome_radius(0), col, 0, w, 0);
+    if (c) c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1;
 }
 static void ui_tri(goome_ui *u, double x0, double y0, double x1, double y1, double x2, double y2, uint32_t col)
 {
     double x = ui_min(x0, ui_min(x1, x2)), y = ui_min(y0, ui_min(y1, y2));
-    ui_put(u, UC_TRI, x, y, ui_max(x0, ui_max(x1, x2)) - x, ui_max(y0, ui_max(y1, y2)) - y, goome_radius(0), col, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_TRI) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1, c->a[4] = x2, c->a[5] = y2;
-    }
+    ui_cmd *c = ui_put(u, UC_TRI, x, y, ui_max(x0, ui_max(x1, x2)) - x, ui_max(y0, ui_max(y1, y2)) - y, goome_radius(0), col, 0, 0, 0);
+    if (c) c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1, c->a[4] = x2, c->a[5] = y2;
 }
 static void ui_bitmap(goome_ui *u, const goome_bitmap *b, ui_box d, goome_radii r, uint32_t tint)
 {
     if (!b || !b->px || b->w <= 0 || b->h <= 0) return;
-    ui_put(u, UC_BITMAP, d.x, d.y, d.w, d.h, r, tint, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_BITMAP) u->cl->cmd[u->cl->n - 1].bm = b;
+    ui_cmd *c = ui_put(u, UC_BITMAP, d.x, d.y, d.w, d.h, r, tint, 0, 0, 0);
+    if (c) c->bm = b;
 }
 
 static double ui_tw(goome_ui *u, const char *s, int n, double size)
@@ -2167,6 +2162,22 @@ int goome_ui_radio(goome_ui *u, const char *label, int *v, int value)
     return ch;
 }
 
+static const char *ui_fmt(const char *fmt, const char *def)
+{
+    int n = 0;
+    for (const char *p = fmt; p && *p; p++) {
+        if (*p != '%') continue;
+        if (*++p == '%') continue;
+        p += strspn(p, "-+ #0");
+        p += strspn(p, "0123456789");
+        if (*p == '.') p++, p += strspn(p, "0123456789");
+        if (*p == 'l') p++;
+        if (!*p || !strchr("eEfFgGaA", *p)) return def;
+        n++;
+    }
+    return fmt && n <= 1 ? fmt : def;
+}
+
 static int ui_slide(goome_ui *u, uint32_t id, const char *label, double *v, double lo, double hi, const char *fmt, int whole)
 {
     const goome_theme *th = &u->th;
@@ -2194,7 +2205,7 @@ static int ui_slide(goome_ui *u, uint32_t id, const char *label, double *v, doub
     if (whole) *v = ui_floor(*v + 0.5);
     char val[64];
     if (whole) snprintf(val, sizeof(val), "%d", (int)*v);
-    else snprintf(val, sizeof(val), fmt ? fmt : "%.2f", *v);
+    else snprintf(val, sizeof(val), ui_fmt(fmt, "%.2f"), *v);
     if (ui_ax_slider(u, id, b, label, n, v, lo, hi, val)) ch = 1;
     double cur = span != 0 ? ui_clamp((*v - lo) / span, 0, 1) : 0;
     int fresh;
@@ -3770,11 +3781,8 @@ static void ui_poly(goome_ui *u, const double *xy, int n, uint32_t col)
 
 static void ui_nine(goome_ui *u, const goome_skin *k, ui_box b)
 {
-    ui_put(u, UC_NINE, b.x, b.y, b.w, b.h, goome_radius(0), 0, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_NINE) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->bm = k->bm, c->r.tl = k->l, c->r.tr = k->t, c->r.br = k->r, c->r.bl = k->b;
-    }
+    ui_cmd *c = ui_put(u, UC_NINE, b.x, b.y, b.w, b.h, goome_radius(0), 0, 0, 0, 0);
+    if (c) c->bm = k->bm, c->r.tl = k->l, c->r.tr = k->t, c->r.br = k->r, c->r.bl = k->b;
 }
 
 static double ui_skin_r(const goome_skin *k, ui_box b)
@@ -4311,8 +4319,10 @@ static char *ui_ed_paste(goome_ui *u, int *n)
     if (!t) return NULL;
     if (got < (int)sizeof(small)) memcpy(t, small, (size_t)got + 1);
     else {
-        got = goome_clipboard_get(u->g, t, got + 1);
+        int room = got;
+        got = goome_clipboard_get(u->g, t, room + 1);
         if (got < 0) got = 0;
+        if (got > room) got = room;
     }
     char *src = malloc((size_t)got + 1);
     if (!src) {
@@ -5173,8 +5183,8 @@ static int ui_num_text(goome_ui *u, const char *label, uint32_t id, ui_box box, 
 
 static void ui_num_fmt(char *out, int cap, double v, const char *fmt, int whole)
 {
-    if (whole) snprintf(out, (size_t)cap, "%d", (int)v);
-    else snprintf(out, (size_t)cap, fmt ? fmt : "%.3f", v);
+    if (whole) snprintf(out, (size_t)cap, "%d", (int)ui_clamp(v, -2147483647, 2147483647));
+    else snprintf(out, (size_t)cap, ui_fmt(fmt, "%.3f"), v);
 }
 
 static void ui_num_start(goome_ui *u, uint32_t id, double v, const char *fmt, int whole)
@@ -5228,7 +5238,7 @@ static int ui_dragv(goome_ui *u, const char *label, double *v, double speed, dou
     if (nav && u->nav_dx) *v += u->nav_dx * (whole ? (speed >= 1 ? speed : 1) : speed * 10);
     if (nav && u->nav_home && lo < hi) *v = u->nav_home < 0 ? lo : hi;
     if (lo < hi) *v = ui_clamp(*v, lo, hi);
-    if (whole) *v = ui_floor(*v + 0.5);
+    if (whole) *v = ui_floor(ui_clamp(*v, -2147483647, 2147483647) + 0.5);
     if (*v != old) ch = 1;
     double h = ui_anim(u, s, 0, hov || held), p = ui_anim(u, s, 1, held);
     goome_radii rr = ui_tr(u, th->radius);
@@ -6550,7 +6560,7 @@ void goome_ui_theme_make(goome_theme *t, uint32_t accent, int dark, double radiu
 int goome_ui_theme_preset(goome_theme *t, int preset)
 {
     if (!t || preset < 0 || preset >= GOOME_PRESET_COUNT) return GOOME_EARG;
-    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER) goome_ui_theme_light(t);
+    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER || preset == GOOME_PRESET_SKY) goome_ui_theme_light(t);
     else goome_ui_theme_dark(t);
     switch (preset) {
     case GOOME_PRESET_MIDNIGHT:
@@ -6572,6 +6582,10 @@ int goome_ui_theme_preset(goome_theme *t, int preset)
     case GOOME_PRESET_ROSE:
         t->bg = 0xFF1C1418, t->panel = 0xEE241A1F, t->border = 0x22FFD6E4, t->text = 0xFFF5E8EE, t->text_dim = 0xFFB09AA5, t->accent = 0xFFF27BA6;
         t->accent_text = 0xFF2A0D18, t->hover = 0xFF3A2A31, t->active = 0xFF46333C, t->input_bg = 0xFF2E2228, t->radius = 14;
+        break;
+    case GOOME_PRESET_SKY:
+        t->bg = 0xFFEEF4FA, t->panel = 0xF6FAFCFF, t->border = 0x261E3A5C, t->text = 0xFF15243A, t->text_dim = 0xFF5D6E85, t->accent = 0xFF2F7BF6;
+        t->accent_text = 0xFFFFFFFF, t->hover = 0xFFDCE7F3, t->active = 0xFFCBDAEB, t->input_bg = 0xFFE3ECF6, t->shadow = 0x3014325A, t->radius = 12;
         break;
     }
     return GOOME_OK;

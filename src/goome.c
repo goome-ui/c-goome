@@ -290,7 +290,10 @@ static void gm_ctl_read(goome *g)
         ssize_t n = read(g->ctl_fd, g->ctl_buf + g->ctl_len, sizeof(g->ctl_buf) - 1 - (size_t)g->ctl_len);
         if (n <= 0) break;
         g->ctl_len += (int)n;
-        if (g->ctl_len >= (int)sizeof(g->ctl_buf) - 1) g->ctl_buf[g->ctl_len++ - 1] = '\n';
+        if (g->ctl_len >= (int)sizeof(g->ctl_buf) - 1) {
+            g->ctl_buf[g->ctl_len++ - 1] = '\n';
+            break;
+        }
     }
     char *nl;
     while (g->ctl_len > 0 && (nl = memchr(g->ctl_buf, '\n', (size_t)g->ctl_len))) {
@@ -464,6 +467,7 @@ void goome_close(goome *g)
     free(g->clip);
     free(g->hit);
     free(g->ime_q), free(g->ime_text);
+    free(g->icon);
     free(g);
 }
 
@@ -671,6 +675,33 @@ int goome_window_title(goome *g, const char *title)
     return gm_win(g, GM_WIN_TITLE, 0, 0, NULL, NULL);
 }
 
+uint32_t gm_unpremul(uint32_t c)
+{
+    uint32_t a = c >> 24;
+    if (!a) return 0;
+    if (a == 255) return c;
+    uint32_t r = ((c >> 16) & 255) * 255 + a / 2, gr = ((c >> 8) & 255) * 255 + a / 2, b = (c & 255) * 255 + a / 2;
+    r /= a, gr /= a, b /= a;
+    return a << 24 | (r > 255 ? 255 : r) << 16 | (gr > 255 ? 255 : gr) << 8 | (b > 255 ? 255 : b);
+}
+
+#ifndef GOOME_NO_DRAW
+int goome_window_icon(goome *g, const goome_bitmap *b)
+{
+    if (!g) return GOOME_EARG;
+    if (b && (!b->px || b->w <= 0 || b->h <= 0 || b->w > 1024 || b->h > 1024 || b->stride < b->w)) return gm_fail(g, GOOME_EARG, "the icon needs pixels, 1 to 1024 px a side");
+    uint32_t *px = NULL;
+    if (b) {
+        px = malloc((size_t)b->w * b->h * 4);
+        if (!px) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        for (int y = 0; y < b->h; y++) memcpy(px + (size_t)y * b->w, b->px + (size_t)y * b->stride, (size_t)b->w * 4);
+    }
+    free(g->icon);
+    g->icon = px, g->icon_w = b ? b->w : 0, g->icon_h = b ? b->h : 0;
+    return gm_win(g, GM_WIN_ICON, 0, 0, NULL, NULL);
+}
+#endif
+
 int goome_window_size(goome *g, int w, int h)
 {
     if (w <= 0 || h <= 0) return GOOME_EARG;
@@ -828,7 +859,7 @@ int goome_frame_copy(goome *g, void *dst, int dst_stride_bytes, int format, cons
     int e = goome_frame(g, &f);
     if (e != GOOME_OK) return e;
     goome_rect a = r ? *r : (goome_rect){0, 0, f.w, f.h};
-    if (a.x < 0 || a.y < 0 || a.w <= 0 || a.h <= 0 || a.x + a.w > f.w || a.y + a.h > f.h) return gm_fail(g, GOOME_EARG, "frame_copy: rect is off the %dx%d frame", f.w, f.h);
+    if (a.x < 0 || a.y < 0 || a.w <= 0 || a.h <= 0 || a.w > f.w - a.x || a.h > f.h - a.y) return gm_fail(g, GOOME_EARG, "frame_copy: rect is off the %dx%d frame", f.w, f.h);
     if (dst_stride_bytes < a.w * 4) return gm_fail(g, GOOME_EARG, "frame_copy: stride %d is too small for %d px", dst_stride_bytes, a.w);
     int rgb = format == GOOME_FMT_RGBA_PREMUL || format == GOOME_FMT_RGBA, un = format >= GOOME_FMT_BGRA;
     for (int y = 0; y < a.h; y++) {
@@ -863,7 +894,9 @@ int goome_hit(goome *g, double x, double y)
 
 int gm_ime_push(goome *g, int type, const char *s, int n, int cursor)
 {
+    const char *z = n > 0 ? memchr(s, 0, (size_t)n) : NULL;
     if (n < 0) n = (int)strlen(s);
+    else if (z) n = (int)(z - s);
     if (g->ime_qlen + (size_t)n + 1 > g->ime_qcap) {
         size_t cap = (g->ime_qlen + (size_t)n + 1) * 2;
         char *q = realloc(g->ime_q, cap);

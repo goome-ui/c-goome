@@ -530,6 +530,7 @@ static int tb_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_GET_STATE: *ra = tb.state; return GOOME_OK;
     case GM_WIN_DRAG: return GOOME_OK;
     case GM_WIN_SHOW: tb.shown = a; return GOOME_OK;
+    case GM_WIN_ICON: return GOOME_OK;
     }
     return GOOME_EARG;
 }

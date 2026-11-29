@@ -1,4 +1,4 @@
-// goome 0.5.5, one file version. https://github.com/goome-ui/c-goome (GPL-3.0)
+// goome 0.5.8, one file version. https://github.com/goome-ui/c-goome (GPL-3.0)
 // in exactly one .c file, before any other include:
 //   #define GOOME_IMPLEMENTATION
 //   #include "goome.h"
@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define GOOME_VERSION "0.5.5"
+#define GOOME_VERSION "0.5.8"
 
 typedef struct goome goome;
 
@@ -258,6 +258,7 @@ int goome_bitmap_load_mem(const void *data, size_t n, goome_bitmap *out);
 const char *goome_bitmap_error(void); // why the last load failed
 int goome_bitmap_from_argb(const uint32_t *argb, int w, int h, goome_bitmap *out); // plain argb in, copied
 void goome_bitmap_free(goome_bitmap *b);
+int goome_window_icon(goome *g, const goome_bitmap *b); // copied, NULL = back to the default. wayland needs xdg-toplevel-icon, macos sets it for the whole app
 void goome_draw_bitmap(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, goome_radii r, uint32_t tint);
 void goome_draw_bitmap_part(goome_canvas *c, const goome_bitmap *b, int sx, int sy, int sw, int sh, double x, double y, double w, double h, uint32_t tint);
 void goome_draw_bitmap_nine(goome_canvas *c, const goome_bitmap *b, double x, double y, double w, double h, double l, double t, double r, double bm); // l t r bm = border sizes in bitmap px
@@ -460,7 +461,7 @@ int goome_ui_custom(goome_ui *u, const char *id, double w, double h, int flags, 
 goome_canvas *goome_ui_canvas(goome_ui *u); // goome_draw_* on it lands in the ui right here, clipped like the widgets
 double *goome_ui_store(goome_ui *u, const char *id, int n); // n doubles kept per id, zero the first time
 
-enum { GOOME_PRESET_DARK, GOOME_PRESET_LIGHT, GOOME_PRESET_MIDNIGHT, GOOME_PRESET_PAPER, GOOME_PRESET_MINT, GOOME_PRESET_HIGH_CONTRAST, GOOME_PRESET_ROSE, GOOME_PRESET_COUNT };
+enum { GOOME_PRESET_DARK, GOOME_PRESET_LIGHT, GOOME_PRESET_MIDNIGHT, GOOME_PRESET_PAPER, GOOME_PRESET_MINT, GOOME_PRESET_HIGH_CONTRAST, GOOME_PRESET_ROSE, GOOME_PRESET_SKY, GOOME_PRESET_COUNT };
 void goome_ui_theme_make(goome_theme *t, uint32_t accent, int dark, double radius);
 int goome_ui_theme_preset(goome_theme *t, int preset);
 void goome_ui_scale(goome_ui *u, double s);
@@ -566,7 +567,7 @@ typedef struct gm_ov {
     int (*grab)(struct goome *g, int on);
 } gm_ov;
 
-enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW };
+enum { GM_WIN_TITLE = 1, GM_WIN_SIZE, GM_WIN_POS_GET, GM_WIN_POS_SET, GM_WIN_STATE, GM_WIN_GET_STATE, GM_WIN_DRAG, GM_WIN_SHOW, GM_WIN_ICON };
 
 typedef struct {
     int key, mods, id;
@@ -604,6 +605,8 @@ struct goome {
     uint32_t *dpx;
     int dw, dh, dirty, dx0, dy0, dx1, dy1;
     struct gm_ax_s *ax;
+    uint32_t *icon;
+    int icon_w, icon_h;
 };
 
 int gm_push(struct goome *g, const goome_event *e);
@@ -616,6 +619,7 @@ int gm_canvas_damage(const goome_canvas *c, int *x0, int *y0, int *x1, int *y1);
 void gm_canvas_clear(goome_canvas *c);
 const char *gm_env(const char *name);
 int gm_num(const char **p); // hand rolled, glibc 2.38 redirects the libc ones
+uint32_t gm_unpremul(uint32_t c);
 
 #ifndef GOOME_NO_DRAW
 typedef struct {
@@ -985,7 +989,10 @@ static void gm_ctl_read(goome *g)
         ssize_t n = read(g->ctl_fd, g->ctl_buf + g->ctl_len, sizeof(g->ctl_buf) - 1 - (size_t)g->ctl_len);
         if (n <= 0) break;
         g->ctl_len += (int)n;
-        if (g->ctl_len >= (int)sizeof(g->ctl_buf) - 1) g->ctl_buf[g->ctl_len++ - 1] = '\n';
+        if (g->ctl_len >= (int)sizeof(g->ctl_buf) - 1) {
+            g->ctl_buf[g->ctl_len++ - 1] = '\n';
+            break;
+        }
     }
     char *nl;
     while (g->ctl_len > 0 && (nl = memchr(g->ctl_buf, '\n', (size_t)g->ctl_len))) {
@@ -1159,6 +1166,7 @@ void goome_close(goome *g)
     free(g->clip);
     free(g->hit);
     free(g->ime_q), free(g->ime_text);
+    free(g->icon);
     free(g);
 }
 
@@ -1366,6 +1374,33 @@ int goome_window_title(goome *g, const char *title)
     return gm_win(g, GM_WIN_TITLE, 0, 0, NULL, NULL);
 }
 
+uint32_t gm_unpremul(uint32_t c)
+{
+    uint32_t a = c >> 24;
+    if (!a) return 0;
+    if (a == 255) return c;
+    uint32_t r = ((c >> 16) & 255) * 255 + a / 2, gr = ((c >> 8) & 255) * 255 + a / 2, b = (c & 255) * 255 + a / 2;
+    r /= a, gr /= a, b /= a;
+    return a << 24 | (r > 255 ? 255 : r) << 16 | (gr > 255 ? 255 : gr) << 8 | (b > 255 ? 255 : b);
+}
+
+#ifndef GOOME_NO_DRAW
+int goome_window_icon(goome *g, const goome_bitmap *b)
+{
+    if (!g) return GOOME_EARG;
+    if (b && (!b->px || b->w <= 0 || b->h <= 0 || b->w > 1024 || b->h > 1024 || b->stride < b->w)) return gm_fail(g, GOOME_EARG, "the icon needs pixels, 1 to 1024 px a side");
+    uint32_t *px = NULL;
+    if (b) {
+        px = malloc((size_t)b->w * b->h * 4);
+        if (!px) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        for (int y = 0; y < b->h; y++) memcpy(px + (size_t)y * b->w, b->px + (size_t)y * b->stride, (size_t)b->w * 4);
+    }
+    free(g->icon);
+    g->icon = px, g->icon_w = b ? b->w : 0, g->icon_h = b ? b->h : 0;
+    return gm_win(g, GM_WIN_ICON, 0, 0, NULL, NULL);
+}
+#endif
+
 int goome_window_size(goome *g, int w, int h)
 {
     if (w <= 0 || h <= 0) return GOOME_EARG;
@@ -1523,7 +1558,7 @@ int goome_frame_copy(goome *g, void *dst, int dst_stride_bytes, int format, cons
     int e = goome_frame(g, &f);
     if (e != GOOME_OK) return e;
     goome_rect a = r ? *r : (goome_rect){0, 0, f.w, f.h};
-    if (a.x < 0 || a.y < 0 || a.w <= 0 || a.h <= 0 || a.x + a.w > f.w || a.y + a.h > f.h) return gm_fail(g, GOOME_EARG, "frame_copy: rect is off the %dx%d frame", f.w, f.h);
+    if (a.x < 0 || a.y < 0 || a.w <= 0 || a.h <= 0 || a.w > f.w - a.x || a.h > f.h - a.y) return gm_fail(g, GOOME_EARG, "frame_copy: rect is off the %dx%d frame", f.w, f.h);
     if (dst_stride_bytes < a.w * 4) return gm_fail(g, GOOME_EARG, "frame_copy: stride %d is too small for %d px", dst_stride_bytes, a.w);
     int rgb = format == GOOME_FMT_RGBA_PREMUL || format == GOOME_FMT_RGBA, un = format >= GOOME_FMT_BGRA;
     for (int y = 0; y < a.h; y++) {
@@ -1558,7 +1593,9 @@ int goome_hit(goome *g, double x, double y)
 
 int gm_ime_push(goome *g, int type, const char *s, int n, int cursor)
 {
+    const char *z = n > 0 ? memchr(s, 0, (size_t)n) : NULL;
     if (n < 0) n = (int)strlen(s);
+    else if (z) n = (int)(z - s);
     if (g->ime_qlen + (size_t)n + 1 > g->ime_qcap) {
         size_t cap = (g->ime_qlen + (size_t)n + 1) * 2;
         char *q = realloc(g->ime_q, cap);
@@ -3265,6 +3302,8 @@ static inline double dr_ceil(double v)
     double t = (double)(long long)v;
     return t < v ? t + 1 : t;
 }
+static inline int dr_fl(double v) { return !(v > -1e9) ? -1000000000 : v > 1e9 ? 1000000000 : (int)dr_floor(v); }
+static inline int dr_cl(double v) { return !(v > -1e9) ? -1000000000 : v > 1e9 ? 1000000000 : (int)dr_ceil(v); }
 static inline double dr_min(double a, double b) { return a < b ? a : b; }
 static inline double dr_max(double a, double b) { return a > b ? a : b; }
 static inline int dr_ok(double v) { return v == v && v < 1e15 && v > -1e15; }
@@ -3371,7 +3410,7 @@ static void dr_fill_span(goome_canvas *c, int y, int xa, int xb, uint32_t src)
 
 void goome_canvas_blit(goome_canvas *dst, const goome_canvas *src, double alpha, double dx, double dy)
 {
-    int a = (int)(alpha * 256 + 0.5);
+    int a = !(alpha > 0) ? 0 : alpha > 1 ? 256 : (int)(alpha * 256 + 0.5);
     if (!dst || !src || !dst->px || !src->px || a <= 0) return;
     if (a > 256) a = 256;
     double fx = (src->ox + dx - dst->ox) * dst->scale, fy = (src->oy + dy - dst->oy) * dst->scale;
@@ -3456,8 +3495,7 @@ static void dr_rect_fill(goome_canvas *c, dr_rect r, uint32_t argb)
     dr_to_px(c, r.x, r.y, &x0, &y0);
     dr_to_px(c, r.x + r.w, r.y + r.h, &x1, &y1);
     if (!dr_ok(x0) || !dr_ok(y0) || !dr_ok(x1) || !dr_ok(y1)) return;
-    x0 = dr_max(x0, -1e9), y0 = dr_max(y0, -1e9), x1 = dr_min(x1, 1e9), y1 = dr_min(y1, 1e9);
-    int ix0 = (int)dr_floor(x0), iy0 = (int)dr_floor(y0), ix1 = (int)dr_ceil(x1), iy1 = (int)dr_ceil(y1);
+    int ix0 = dr_fl(x0), iy0 = dr_fl(y0), ix1 = dr_cl(x1), iy1 = dr_cl(y1);
     if (ix0 < 0) ix0 = 0;
     if (iy0 < 0) iy0 = 0;
     if (ix1 > c->w) ix1 = c->w;
@@ -3465,7 +3503,7 @@ static void dr_rect_fill(goome_canvas *c, dr_rect r, uint32_t argb)
     uint32_t solid = dr_premul(argb, 1);
     for (int y = iy0; y < iy1; y++) {
         double cy = dr_min(y + 1, y1) - dr_max(y, y0);
-        int fa = (int)dr_ceil(x0), fb = (int)dr_floor(x1);
+        int fa = dr_cl(x0), fb = dr_fl(x1);
         if (fa < ix0) fa = ix0;
         if (fb > ix1) fb = ix1;
         if (cy >= 1 && fb > fa) {
@@ -3495,12 +3533,12 @@ static void dr_round_rect(goome_canvas *c, dr_rect r, double rad, uint32_t argb)
     dr_to_px(c, r.x, r.y, &x0, &y0);
     dr_to_px(c, r.x + r.w, r.y + r.h, &x1, &y1);
     rad *= c->scale;
-    if (!dr_ok(x0) || !dr_ok(y0) || !dr_ok(x1) || !dr_ok(y1)) return; // nan turns into garbage ints below
-    int ya = (int)dr_max(0, dr_floor(y0)), yb = (int)dr_min(c->h, dr_ceil(y1)), xa = (int)dr_max(0, dr_floor(x0)), xb = (int)dr_min(c->w, dr_ceil(x1));
+    if (!dr_ok(x0) || !dr_ok(y0) || !dr_ok(x1) || !dr_ok(y1) || !dr_ok(rad)) return; // nan turns into garbage ints below
+    int ya = dr_fl(dr_max(0, y0)), yb = dr_cl(dr_min(c->h, y1)), xa = dr_fl(dr_max(0, x0)), xb = dr_cl(dr_min(c->w, x1));
     uint32_t solid = dr_premul(argb, 1);
     for (int y = ya; y < yb; y++) {
         int inner = y >= y0 + rad && y + 1 <= y1 - rad;
-        int fa = (int)dr_ceil(inner ? x0 : x0 + rad), fb = (int)dr_floor(inner ? x1 : x1 - rad);
+        int fa = dr_cl(inner ? x0 : x0 + rad), fb = dr_fl(inner ? x1 : x1 - rad);
         if (y < y0 || y + 1 > y1) fa = fb = 0;
         if (fa < xa) fa = xa;
         if (fb > xb) fb = xb;
@@ -3543,8 +3581,8 @@ void goome_draw_line(goome_canvas *c, double lx0, double ly0, double lx1, double
     dr_to_px(c, lx1, ly1, &x1, &y1);
     double hw = w * c->scale / 2;
     if (!dr_ok(x0) || !dr_ok(y0) || !dr_ok(x1) || !dr_ok(y1) || !dr_ok(hw)) return;
-    int bx0 = (int)dr_max(0, dr_floor(dr_min(x0, x1) - hw - 1)), bx1 = (int)dr_min(c->w, dr_ceil(dr_max(x0, x1) + hw + 1));
-    int by0 = (int)dr_max(0, dr_floor(dr_min(y0, y1) - hw - 1)), by1 = (int)dr_min(c->h, dr_ceil(dr_max(y0, y1) + hw + 1));
+    int bx0 = dr_fl(dr_max(0, dr_min(x0, x1) - hw - 1)), bx1 = dr_cl(dr_min(c->w, dr_max(x0, x1) + hw + 1));
+    int by0 = dr_fl(dr_max(0, dr_min(y0, y1) - hw - 1)), by1 = dr_cl(dr_min(c->h, dr_max(y0, y1) + hw + 1));
     for (int y = by0; y < by1; y++)
         for (int x = bx0; x < bx1; x++) {
             double d = dr_seg_dist(x + 0.5, y + 0.5, x0, y0, x1, y1);
@@ -3571,8 +3609,8 @@ void goome_draw_triangle(goome_canvas *c, double ax, double ay, double bx, doubl
         cy = ty;
     }
     if (!dr_ok(ax + ay + bx + by + cx + cy)) return;
-    int x0 = (int)dr_max(0, dr_floor(dr_min(ax, dr_min(bx, cx)))), x1 = (int)dr_min(c->w, dr_ceil(dr_max(ax, dr_max(bx, cx))));
-    int y0 = (int)dr_max(0, dr_floor(dr_min(ay, dr_min(by, cy)))), y1 = (int)dr_min(c->h, dr_ceil(dr_max(ay, dr_max(by, cy))));
+    int x0 = dr_fl(dr_max(0, dr_min(ax, dr_min(bx, cx)))), x1 = dr_cl(dr_min(c->w, dr_max(ax, dr_max(bx, cx))));
+    int y0 = dr_fl(dr_max(0, dr_min(ay, dr_min(by, cy)))), y1 = dr_cl(dr_min(c->h, dr_max(ay, dr_max(by, cy))));
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
             int in = 0;
@@ -3630,8 +3668,10 @@ double goome_draw_text(goome_canvas *c, double lx, double ly, const char *s, int
         int ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';
         const gm_glyph *g = &f->glyphs[ch - 32];
-        if (f->px > 1 && lum > 300) dr_glyph(c, f, g, (int)x + f->px * sc, (int)y + f->px * sc, sc, sh);
-        dr_glyph(c, f, g, (int)x, (int)y, sc, argb);
+        if (x > -1e9 && x < 1e9 && y > -1e9 && y < 1e9) {
+            if (f->px > 1 && lum > 300) dr_glyph(c, f, g, (int)x + f->px * sc, (int)y + f->px * sc, sc, sh);
+            dr_glyph(c, f, g, (int)x, (int)y, sc, argb);
+        }
         x += g->adv * sc;
         lx += g->adv * sc / c->scale;
     }
@@ -3669,9 +3709,6 @@ void goome_draw_image(goome_canvas *c, double x, double y, double w, double h, c
 }
 
 void goome_erase(goome_canvas *c, double x, double y, double w, double h) { dr_erase(c, (dr_rect){x, y, w, h}); }
-
-static inline int dr_fl(double v) { return v < -1e9 ? -1000000000 : v > 1e9 ? 1000000000 : (int)dr_floor(v); }
-static inline int dr_cl(double v) { return v < -1e9 ? -1000000000 : v > 1e9 ? 1000000000 : (int)dr_ceil(v); }
 
 // 1/sqrt guess from the exponent bits, then newton without divides, ~1e-11 off
 static double dr_rt(double v)
@@ -4214,11 +4251,11 @@ void goome_draw_shadow(goome_canvas *c, double x, double y, double w, double h, 
     }
     // corners only depend on distance to the corner center, 1/8 px steps
     double rmax = g.r + ext + 2;
-    int nrad = (int)(rmax * 8) + 2;
+    int nrad = rmax < (1 << 19) ? (int)(rmax * 8) + 2 : 1 << 22;
     uint32_t *rad = nrad < (1 << 22) ? malloc((size_t)nrad * sizeof(uint32_t)) : NULL;
     for (int i = 0; rad && i < nrad; i++) rad[i] = dr_sh_col(&g, col, i / 8.0 - g.r);
     // box symmetric on the pixel grid -> do one corner and mirror it
-    int sym = g.cx > -1e8 && g.cx < 1e8 && g.cy > -1e8 && g.cy < 1e8 && 2 * g.cx == dr_floor(2 * g.cx) && 2 * g.cy == dr_floor(2 * g.cy), cw = (int)rmax + 3, ch = cw;
+    int sym = g.cx > -1e8 && g.cx < 1e8 && g.cy > -1e8 && g.cy < 1e8 && 2 * g.cx == dr_floor(2 * g.cx) && 2 * g.cy == dr_floor(2 * g.cy), cw = rmax < 1024 ? (int)rmax + 3 : 1024, ch = cw;
     int mx2 = sym ? (int)(2 * g.cx) - 1 : 0, my2 = sym ? (int)(2 * g.cy) - 1 : 0, cx0 = dr_fl(g.out.x0), cy0 = dr_fl(g.out.y0);
     uint32_t *cc = sym && rad && cw < 1024 ? malloc((size_t)cw * ch * sizeof(uint32_t)) : NULL;
     for (int i = 0; cc && i < cw * ch; i++) cc[i] = 0x00FFFFFF; // never a premultiplied color
@@ -4430,6 +4467,7 @@ void goome_draw_poly(goome_canvas *c, const double *xy, int n, uint32_t argb)
             double ta = dr_max(lo, y), tb = dr_min(hi, y + 1.0);
             if (tb <= ta) continue;
             double k = (b[0] - a[0]) / (b[1] - a[1]);
+            if (!dr_ok(k)) continue;
             dr_acc(acc, w, a[0] + (ta - a[1]) * k - x0, a[0] + (tb - a[1]) * k - x0, d * (tb - ta));
         }
         double s = 0;
@@ -6521,7 +6559,7 @@ struct goome_font {
     size_t cells;
     uint8_t *tmp;
     size_t tmpcap;
-    int nseg, bad;
+    int nseg, bad, ncomp;
     int rw, rh;
     uint32_t col;
     uint32_t tab[256];
@@ -6683,7 +6721,7 @@ static int ft_grow(goome_font *f, int pts, int ends)
 
 static int ft_glyf(goome_font *f, int g, int depth)
 {
-    if (g < 0 || g >= f->nglyphs || depth > 8) return 0;
+    if (g < 0 || g >= f->nglyphs || depth > 8 || ++f->ncomp > 4096) return 0;
     uint32_t a, b;
     if (f->locfmt) a = ft_u32(f, f->loca + (uint32_t)g * 4), b = ft_u32(f, f->loca + (uint32_t)g * 4 + 4);
     else a = ft_u16(f, f->loca + (uint32_t)g * 2) * 2, b = ft_u16(f, f->loca + (uint32_t)g * 2 + 2) * 2;
@@ -7135,7 +7173,7 @@ static int ft_cff_glyph(goome_font *f, int g)
 
 static int ft_outline(goome_font *f, int g)
 {
-    f->npts = f->nends = 0;
+    f->npts = f->nends = f->ncomp = 0;
     int ok = f->cff ? ft_cff_glyph(f, g) : ft_glyf(f, g, 0);
     if (!ok) f->npts = f->nends = 0;
     if (f->nends && f->ends[f->nends - 1] != f->npts - 1) f->npts = f->nends = 0;
@@ -7696,6 +7734,9 @@ static goome_font *ft_new(const uint8_t *d, size_t n, uint8_t *own, int index, v
     goome_font *f = calloc(1, sizeof(*f));
     if (!f) {
         free(own);
+#if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+        if (map) munmap(map, n);
+#endif
         return NULL;
     }
     f->d = d, f->n = n, f->own = own, f->map = map, f->maplen = map ? n : 0;
@@ -7810,9 +7851,7 @@ static goome_font *ft_map_load(const char *path, int index)
     void *m = mmap(NULL, n, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return NULL;
-    goome_font *f = ft_new(m, n, NULL, index, m);
-    if (!f) munmap(m, n);
-    return f;
+    return ft_new(m, n, NULL, index, m);
 #else
     return goome_font_load_index(path, index);
 #endif
@@ -9922,21 +9961,22 @@ static int ui_vis(goome_ui *u, double x, double y, double w, double h)
 
 static uint32_t ui_col(goome_ui *u, uint32_t c) { return u->alpha < 1 ? ui_fade(c, u->alpha) : c; }
 
-static void ui_put(goome_ui *u, int type, double x, double y, double w, double h, goome_radii r, uint32_t c0, uint32_t c1, double e0, double e1)
+static ui_cmd *ui_put(goome_ui *u, int type, double x, double y, double w, double h, goome_radii r, uint32_t c0, uint32_t c1, double e0, double e1)
 {
-    if (!ui_vis(u, x - e0 - 2, y - e0 - 2, w + 2 * e0 + 4, h + 2 * e0 + 4)) return;
+    if (!ui_vis(u, x - e0 - 2, y - e0 - 2, w + 2 * e0 + 4, h + 2 * e0 + 4)) return NULL;
     ui_cmd *c = ui_cmd_new(u, type);
-    if (!c) return;
+    if (!c) return NULL;
     c->a[0] = x, c->a[1] = y, c->a[2] = w, c->a[3] = h, c->a[4] = e0, c->a[5] = e1;
     c->r = r, c->c0 = ui_col(u, c0), c->c1 = ui_col(u, c1);
+    return c;
 }
 static void ui_rect(goome_ui *u, ui_box b, double r, uint32_t col) { ui_put(u, UC_RECT, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, 0, 0); }
 static void ui_rrect(goome_ui *u, ui_box b, goome_radii r, uint32_t col) { ui_put(u, UC_RECT, b.x, b.y, b.w, b.h, r, col, 0, 0, 0); }
 static void ui_outline(goome_ui *u, ui_box b, double r, double w, uint32_t col) { ui_put(u, UC_LINE, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, w, 0); }
 static void ui_grad(goome_ui *u, ui_box b, goome_radii r, uint32_t from, uint32_t to, int side)
 {
-    ui_put(u, UC_GRAD, b.x, b.y, b.w, b.h, r, from, to, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_GRAD) u->cl->cmd[u->cl->n - 1].flag = side;
+    ui_cmd *c = ui_put(u, UC_GRAD, b.x, b.y, b.w, b.h, r, from, to, 0, 0);
+    if (c) c->flag = side;
 }
 static void ui_shadow(goome_ui *u, ui_box b, double r, double blur, uint32_t col) { ui_put(u, UC_SHADOW, b.x, b.y, b.w, b.h, goome_radius(r), col, 0, blur, 0); }
 static void ui_rline(goome_ui *u, ui_box b, goome_radii r, double w, uint32_t col) { ui_put(u, UC_LINE, b.x, b.y, b.w, b.h, r, col, 0, w, 0); }
@@ -9958,26 +9998,20 @@ static void ui_ring(goome_ui *u, double cx, double cy, double r, double w, uint3
 static void ui_seg(goome_ui *u, double x0, double y0, double x1, double y1, double w, uint32_t col)
 {
     double x = ui_min(x0, x1), y = ui_min(y0, y1);
-    ui_put(u, UC_SEG, x, y, ui_abs(x1 - x0), ui_abs(y1 - y0), goome_radius(0), col, 0, w, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_SEG) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1;
-    }
+    ui_cmd *c = ui_put(u, UC_SEG, x, y, ui_abs(x1 - x0), ui_abs(y1 - y0), goome_radius(0), col, 0, w, 0);
+    if (c) c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1;
 }
 static void ui_tri(goome_ui *u, double x0, double y0, double x1, double y1, double x2, double y2, uint32_t col)
 {
     double x = ui_min(x0, ui_min(x1, x2)), y = ui_min(y0, ui_min(y1, y2));
-    ui_put(u, UC_TRI, x, y, ui_max(x0, ui_max(x1, x2)) - x, ui_max(y0, ui_max(y1, y2)) - y, goome_radius(0), col, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_TRI) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1, c->a[4] = x2, c->a[5] = y2;
-    }
+    ui_cmd *c = ui_put(u, UC_TRI, x, y, ui_max(x0, ui_max(x1, x2)) - x, ui_max(y0, ui_max(y1, y2)) - y, goome_radius(0), col, 0, 0, 0);
+    if (c) c->a[0] = x0, c->a[1] = y0, c->a[2] = x1, c->a[3] = y1, c->a[4] = x2, c->a[5] = y2;
 }
 static void ui_bitmap(goome_ui *u, const goome_bitmap *b, ui_box d, goome_radii r, uint32_t tint)
 {
     if (!b || !b->px || b->w <= 0 || b->h <= 0) return;
-    ui_put(u, UC_BITMAP, d.x, d.y, d.w, d.h, r, tint, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_BITMAP) u->cl->cmd[u->cl->n - 1].bm = b;
+    ui_cmd *c = ui_put(u, UC_BITMAP, d.x, d.y, d.w, d.h, r, tint, 0, 0, 0);
+    if (c) c->bm = b;
 }
 
 static double ui_tw(goome_ui *u, const char *s, int n, double size)
@@ -11431,6 +11465,22 @@ int goome_ui_radio(goome_ui *u, const char *label, int *v, int value)
     return ch;
 }
 
+static const char *ui_fmt(const char *fmt, const char *def)
+{
+    int n = 0;
+    for (const char *p = fmt; p && *p; p++) {
+        if (*p != '%') continue;
+        if (*++p == '%') continue;
+        p += strspn(p, "-+ #0");
+        p += strspn(p, "0123456789");
+        if (*p == '.') p++, p += strspn(p, "0123456789");
+        if (*p == 'l') p++;
+        if (!*p || !strchr("eEfFgGaA", *p)) return def;
+        n++;
+    }
+    return fmt && n <= 1 ? fmt : def;
+}
+
 static int ui_slide(goome_ui *u, uint32_t id, const char *label, double *v, double lo, double hi, const char *fmt, int whole)
 {
     const goome_theme *th = &u->th;
@@ -11458,7 +11508,7 @@ static int ui_slide(goome_ui *u, uint32_t id, const char *label, double *v, doub
     if (whole) *v = ui_floor(*v + 0.5);
     char val[64];
     if (whole) snprintf(val, sizeof(val), "%d", (int)*v);
-    else snprintf(val, sizeof(val), fmt ? fmt : "%.2f", *v);
+    else snprintf(val, sizeof(val), ui_fmt(fmt, "%.2f"), *v);
     if (ui_ax_slider(u, id, b, label, n, v, lo, hi, val)) ch = 1;
     double cur = span != 0 ? ui_clamp((*v - lo) / span, 0, 1) : 0;
     int fresh;
@@ -13034,11 +13084,8 @@ static void ui_poly(goome_ui *u, const double *xy, int n, uint32_t col)
 
 static void ui_nine(goome_ui *u, const goome_skin *k, ui_box b)
 {
-    ui_put(u, UC_NINE, b.x, b.y, b.w, b.h, goome_radius(0), 0, 0, 0, 0);
-    if (u->cl->n && u->cl->cmd[u->cl->n - 1].type == UC_NINE) {
-        ui_cmd *c = &u->cl->cmd[u->cl->n - 1];
-        c->bm = k->bm, c->r.tl = k->l, c->r.tr = k->t, c->r.br = k->r, c->r.bl = k->b;
-    }
+    ui_cmd *c = ui_put(u, UC_NINE, b.x, b.y, b.w, b.h, goome_radius(0), 0, 0, 0, 0);
+    if (c) c->bm = k->bm, c->r.tl = k->l, c->r.tr = k->t, c->r.br = k->r, c->r.bl = k->b;
 }
 
 static double ui_skin_r(const goome_skin *k, ui_box b)
@@ -13575,8 +13622,10 @@ static char *ui_ed_paste(goome_ui *u, int *n)
     if (!t) return NULL;
     if (got < (int)sizeof(small)) memcpy(t, small, (size_t)got + 1);
     else {
-        got = goome_clipboard_get(u->g, t, got + 1);
+        int room = got;
+        got = goome_clipboard_get(u->g, t, room + 1);
         if (got < 0) got = 0;
+        if (got > room) got = room;
     }
     char *src = malloc((size_t)got + 1);
     if (!src) {
@@ -14437,8 +14486,8 @@ static int ui_num_text(goome_ui *u, const char *label, uint32_t id, ui_box box, 
 
 static void ui_num_fmt(char *out, int cap, double v, const char *fmt, int whole)
 {
-    if (whole) snprintf(out, (size_t)cap, "%d", (int)v);
-    else snprintf(out, (size_t)cap, fmt ? fmt : "%.3f", v);
+    if (whole) snprintf(out, (size_t)cap, "%d", (int)ui_clamp(v, -2147483647, 2147483647));
+    else snprintf(out, (size_t)cap, ui_fmt(fmt, "%.3f"), v);
 }
 
 static void ui_num_start(goome_ui *u, uint32_t id, double v, const char *fmt, int whole)
@@ -14492,7 +14541,7 @@ static int ui_dragv(goome_ui *u, const char *label, double *v, double speed, dou
     if (nav && u->nav_dx) *v += u->nav_dx * (whole ? (speed >= 1 ? speed : 1) : speed * 10);
     if (nav && u->nav_home && lo < hi) *v = u->nav_home < 0 ? lo : hi;
     if (lo < hi) *v = ui_clamp(*v, lo, hi);
-    if (whole) *v = ui_floor(*v + 0.5);
+    if (whole) *v = ui_floor(ui_clamp(*v, -2147483647, 2147483647) + 0.5);
     if (*v != old) ch = 1;
     double h = ui_anim(u, s, 0, hov || held), p = ui_anim(u, s, 1, held);
     goome_radii rr = ui_tr(u, th->radius);
@@ -15814,7 +15863,7 @@ void goome_ui_theme_make(goome_theme *t, uint32_t accent, int dark, double radiu
 int goome_ui_theme_preset(goome_theme *t, int preset)
 {
     if (!t || preset < 0 || preset >= GOOME_PRESET_COUNT) return GOOME_EARG;
-    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER) goome_ui_theme_light(t);
+    if (preset == GOOME_PRESET_LIGHT || preset == GOOME_PRESET_PAPER || preset == GOOME_PRESET_SKY) goome_ui_theme_light(t);
     else goome_ui_theme_dark(t);
     switch (preset) {
     case GOOME_PRESET_MIDNIGHT:
@@ -15836,6 +15885,10 @@ int goome_ui_theme_preset(goome_theme *t, int preset)
     case GOOME_PRESET_ROSE:
         t->bg = 0xFF1C1418, t->panel = 0xEE241A1F, t->border = 0x22FFD6E4, t->text = 0xFFF5E8EE, t->text_dim = 0xFFB09AA5, t->accent = 0xFFF27BA6;
         t->accent_text = 0xFF2A0D18, t->hover = 0xFF3A2A31, t->active = 0xFF46333C, t->input_bg = 0xFF2E2228, t->radius = 14;
+        break;
+    case GOOME_PRESET_SKY:
+        t->bg = 0xFFEEF4FA, t->panel = 0xF6FAFCFF, t->border = 0x261E3A5C, t->text = 0xFF15243A, t->text_dim = 0xFF5D6E85, t->accent = 0xFF2F7BF6;
+        t->accent_text = 0xFFFFFFFF, t->hover = 0xFFDCE7F3, t->active = 0xFFCBDAEB, t->input_bg = 0xFFE3ECF6, t->shadow = 0x3014325A, t->radius = 12;
         break;
     }
     return GOOME_OK;
@@ -16624,6 +16677,7 @@ static int tb_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_GET_STATE: *ra = tb.state; return GOOME_OK;
     case GM_WIN_DRAG: return GOOME_OK;
     case GM_WIN_SHOW: tb.shown = a; return GOOME_OK;
+    case GM_WIN_ICON: return GOOME_OK;
     }
     return GOOME_EARG;
 }
@@ -17688,7 +17742,7 @@ static int x11_wm_on(x11_dpy *d, x11_xid root)
     x11_err = 0;
     int r = X11.GetWindowProperty(d, root, X11.InternAtom(d, "_NET_SUPPORTING_WM_CHECK", 0), 0, 1, 0, 33, &type, &fmt, &n, &after,
                                   (unsigned char **)&w);
-    int yes = r == 0 && !x11_err && w && n == 1 && *w;
+    int yes = r == 0 && !x11_err && w && fmt == 32 && n == 1 && *w;
     if (w) X11.Free(w);
     return yes;
 }
@@ -17780,7 +17834,7 @@ static x11_xid x11_active(void)
     unsigned long n = 0, after = 0;
     x11_err = 0;
     if (X11.GetWindowProperty(x11.dpy, x11.root, X11.InternAtom(x11.dpy, "_NET_ACTIVE_WINDOW", 0), 0, 1, 0, 33, &type, &fmt, &n, &after,
-                              (unsigned char **)&w) == 0 && !x11_err && w && n == 1)
+                              (unsigned char **)&w) == 0 && !x11_err && w && fmt == 32 && n == 1)
         got = *w;
     if (w) X11.Free(w);
     if (!got) X11.GetInputFocus(x11.dpy, &got, &rev);
@@ -17908,14 +17962,14 @@ enum {
     X11_A_PROTOCOLS, X11_A_DELETE, X11_A_PING, X11_A_NAME, X11_A_UTF8, X11_A_CLIPBOARD, X11_A_TARGETS, X11_A_SEL, X11_A_DND,
     X11_A_STATE, X11_A_MAXV, X11_A_MAXH, X11_A_FULL, X11_A_HIDDEN, X11_A_ABOVE, X11_A_MOVERESIZE, X11_A_CHANGE_STATE, X11_A_WM_STATE,
     X11_A_AWARE, X11_A_ENTER, X11_A_POSITION, X11_A_STATUS, X11_A_LEAVE, X11_A_DROP, X11_A_FINISHED, X11_A_DNDSEL, X11_A_TYPELIST,
-    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_N
+    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_ICON, X11_A_N
 };
 static const char *x11_anames[X11_A_N] = {
     "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_NET_WM_NAME", "UTF8_STRING", "CLIPBOARD", "TARGETS", "GOOME_SEL", "GOOME_DND",
     "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_HIDDEN",
     "_NET_WM_STATE_ABOVE", "_NET_WM_MOVERESIZE", "WM_CHANGE_STATE", "WM_STATE", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus",
     "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "INCR",
-    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8"};
+    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8", "_NET_WM_ICON"};
 
 typedef struct {
     x11_dpy *dpy;
@@ -18046,6 +18100,22 @@ static void x11_win_title(goome *g, x11_win *w)
 {
     X11.StoreName(w->dpy, w->win, g->title);
     X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_NAME], w->a[X11_A_UTF8], 8, 0, (const unsigned char *)g->title, (int)strlen(g->title));
+}
+
+static int x11_win_icon(goome *g, x11_win *w)
+{
+    if (!g->icon) {
+        X11.DeleteProperty(w->dpy, w->win, w->a[X11_A_ICON]);
+        return GOOME_OK;
+    }
+    size_t n = (size_t)g->icon_w * g->icon_h;
+    unsigned long *d = malloc((n + 2) * sizeof(*d));
+    if (!d) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+    d[0] = (unsigned long)g->icon_w, d[1] = (unsigned long)g->icon_h;
+    for (size_t i = 0; i < n; i++) d[i + 2] = gm_unpremul(g->icon[i]);
+    X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_ICON], X11_XA_CARDINAL, 32, 0, (unsigned char *)d, (int)(n + 2));
+    free(d);
+    return GOOME_OK;
 }
 
 static void x11_win_send(x11_win *w, x11_xid to, x11_xid win, int type, long a, long b, long c, long d, long e)
@@ -18280,7 +18350,7 @@ static int x11_win_has_uris(x11_win *w, const long *l)
     unsigned long n = 0, after = 0;
     x11_err = 0;
     X11.GetWindowProperty(w->dpy, (x11_xid)l[0], w->a[X11_A_TYPELIST], 0, 256, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&list);
-    for (unsigned long i = 0; list && !x11_err && i < n; i++)
+    for (unsigned long i = 0; list && !x11_err && fmt == 32 && i < n; i++)
         if (list[i] == w->a[X11_A_URILIST]) ok = 1;
     if (list) X11.Free(list);
     return ok;
@@ -18482,7 +18552,7 @@ static int x11_win_get_state(x11_win *w)
     x11_xid type = 0, *st = NULL;
     int fmt = 0, max = 0, full = 0, hid = 0;
     unsigned long n = 0, after = 0;
-    if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_STATE], 0, 64, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&st) == 0 && st)
+    if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_STATE], 0, 64, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&st) == 0 && st && fmt == 32)
         for (unsigned long i = 0; i < n; i++) {
             if (st[i] == w->a[X11_A_MAXV] || st[i] == w->a[X11_A_MAXH]) max++;
             if (st[i] == w->a[X11_A_FULL]) full = 1;
@@ -18492,7 +18562,7 @@ static int x11_win_get_state(x11_win *w)
     long *ws = NULL;
     n = 0;
     if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_WM_STATE], 0, 2, 0, w->a[X11_A_WM_STATE], &type, &fmt, &n, &after, (unsigned char **)&ws) == 0 && ws &&
-        n && ws[0] == 3)
+        fmt == 32 && n && ws[0] == 3)
         hid = 1;
     if (ws) X11.Free(ws);
     return hid ? GOOME_STATE_MINIMIZED : full ? GOOME_STATE_FULLSCREEN : max == 2 ? GOOME_STATE_MAXIMIZED : GOOME_STATE_NORMAL;
@@ -18547,6 +18617,11 @@ static int x11_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a) X11.MapRaised(w->dpy, w->win), w->mapped = 1;
         else X11.UnmapWindow(w->dpy, w->win), w->mapped = 0;
         break;
+    case GM_WIN_ICON: {
+        int e = x11_win_icon(g, w);
+        X11.Flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     X11.Flush(w->dpy);
@@ -18984,8 +19059,10 @@ static int x11i_lookup(goome *g, x11_input_ev *k)
         unsigned cp = psym >= 0x20 && psym <= 0xff ? (unsigned)psym : (psym & 0xff000000ul) == 0x01000000ul ? (unsigned)(psym & 0xffffff) : 0;
         if (cp) want[x11_utf8(want, cp)] = 0;
         if (!k->detail || strcmp(want, buf)) {
-            if ((unsigned char)buf[0] >= 32 && buf[0] != 127) gm_ime_push(g, GOOME_TEXT, buf, n, 0);
-            done = 1;
+            if ((unsigned char)buf[0] >= 32 && buf[0] != 127) {
+                gm_ime_push(g, GOOME_TEXT, buf, n, 0);
+                done = 1;
+            }
         }
     }
     if (buf != small) free(buf);
@@ -19490,6 +19567,29 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN
 AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
 ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+
+xdg_toplevel_icon_v1:
+Copyright © 2023-2024 Matthias Klumpp
+Copyright ©      2024 David Edmundson
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 */
 #ifndef GM_WL_PROTO_H
 #define GM_WL_PROTO_H
@@ -23870,6 +23970,158 @@ zwp_text_input_manager_v3_get_text_input(struct zwp_text_input_manager_v3 *zwp_t
 	return (struct zwp_text_input_v3 *) id;
 }
 
+struct wl_buffer;
+struct xdg_toplevel;
+struct xdg_toplevel_icon_manager_v1;
+struct xdg_toplevel_icon_v1;
+
+#ifndef XDG_TOPLEVEL_ICON_MANAGER_V1_INTERFACE
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_INTERFACE
+
+extern const struct wl_interface gm_xdg_toplevel_icon_manager_v1_interface;
+#endif
+#ifndef XDG_TOPLEVEL_ICON_V1_INTERFACE
+#define XDG_TOPLEVEL_ICON_V1_INTERFACE
+
+extern const struct wl_interface gm_xdg_toplevel_icon_v1_interface;
+#endif
+
+struct xdg_toplevel_icon_manager_v1_listener {
+
+	void (*icon_size)(void *data,
+			  struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1,
+			  int32_t size);
+
+	void (*done)(void *data,
+		     struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1);
+};
+
+static inline int
+xdg_toplevel_icon_manager_v1_add_listener(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1,
+					  const struct xdg_toplevel_icon_manager_v1_listener *listener, void *data)
+{
+	return wl_proxy_add_listener((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+				     (void (**)(void)) listener, data);
+}
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY 0
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON 1
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON 2
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_ICON_SIZE_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DONE_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON_SINCE_VERSION 1
+
+static inline void
+xdg_toplevel_icon_manager_v1_set_user_data(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1, void *user_data)
+{
+	wl_proxy_set_user_data((struct wl_proxy *) xdg_toplevel_icon_manager_v1, user_data);
+}
+
+static inline void *
+xdg_toplevel_icon_manager_v1_get_user_data(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	return wl_proxy_get_user_data((struct wl_proxy *) xdg_toplevel_icon_manager_v1);
+}
+
+static inline uint32_t
+xdg_toplevel_icon_manager_v1_get_version(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	return wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1);
+}
+
+static inline void
+xdg_toplevel_icon_manager_v1_destroy(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_DESTROY, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), WL_MARSHAL_FLAG_DESTROY);
+}
+
+static inline struct xdg_toplevel_icon_v1 *
+xdg_toplevel_icon_manager_v1_create_icon(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1)
+{
+	struct wl_proxy *id;
+
+	id = wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_CREATE_ICON, &gm_xdg_toplevel_icon_v1_interface, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), 0, NULL);
+
+	return (struct xdg_toplevel_icon_v1 *) id;
+}
+
+static inline void
+xdg_toplevel_icon_manager_v1_set_icon(struct xdg_toplevel_icon_manager_v1 *xdg_toplevel_icon_manager_v1, struct xdg_toplevel *toplevel, struct xdg_toplevel_icon_v1 *icon)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_manager_v1,
+			 XDG_TOPLEVEL_ICON_MANAGER_V1_SET_ICON, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_manager_v1), 0, toplevel, icon);
+}
+
+#ifndef XDG_TOPLEVEL_ICON_V1_ERROR_ENUM
+#define XDG_TOPLEVEL_ICON_V1_ERROR_ENUM
+enum xdg_toplevel_icon_v1_error {
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_INVALID_BUFFER = 1,
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_IMMUTABLE = 2,
+
+	XDG_TOPLEVEL_ICON_V1_ERROR_NO_BUFFER = 3,
+};
+#endif
+
+#define XDG_TOPLEVEL_ICON_V1_DESTROY 0
+#define XDG_TOPLEVEL_ICON_V1_SET_NAME 1
+#define XDG_TOPLEVEL_ICON_V1_ADD_BUFFER 2
+
+#define XDG_TOPLEVEL_ICON_V1_DESTROY_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_V1_SET_NAME_SINCE_VERSION 1
+
+#define XDG_TOPLEVEL_ICON_V1_ADD_BUFFER_SINCE_VERSION 1
+
+static inline void
+xdg_toplevel_icon_v1_set_user_data(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, void *user_data)
+{
+	wl_proxy_set_user_data((struct wl_proxy *) xdg_toplevel_icon_v1, user_data);
+}
+
+static inline void *
+xdg_toplevel_icon_v1_get_user_data(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	return wl_proxy_get_user_data((struct wl_proxy *) xdg_toplevel_icon_v1);
+}
+
+static inline uint32_t
+xdg_toplevel_icon_v1_get_version(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	return wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1);
+}
+
+static inline void
+xdg_toplevel_icon_v1_destroy(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_DESTROY, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), WL_MARSHAL_FLAG_DESTROY);
+}
+
+static inline void
+xdg_toplevel_icon_v1_set_name(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, const char *icon_name)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_SET_NAME, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), 0, icon_name);
+}
+
+static inline void
+xdg_toplevel_icon_v1_add_buffer(struct xdg_toplevel_icon_v1 *xdg_toplevel_icon_v1, struct wl_buffer *buffer, int32_t scale)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) xdg_toplevel_icon_v1,
+			 XDG_TOPLEVEL_ICON_V1_ADD_BUFFER, NULL, wl_proxy_get_version((struct wl_proxy *) xdg_toplevel_icon_v1), 0, buffer, scale);
+}
+
 extern const struct wl_interface gm_wl_buffer_interface;
 extern const struct wl_interface gm_wl_callback_interface;
 extern const struct wl_interface gm_wl_data_device_interface;
@@ -24741,6 +24993,48 @@ static const struct wl_message zwp_text_input_manager_v3_requests[] = {
 GM_WL_PRIVATE const struct wl_interface gm_zwp_text_input_manager_v3_interface = {
 	"zwp_text_input_manager_v3", 1,
 	2, zwp_text_input_manager_v3_requests,
+	0, NULL,
+};
+
+extern const struct wl_interface gm_wl_buffer_interface;
+extern const struct wl_interface gm_xdg_toplevel_interface;
+extern const struct wl_interface gm_xdg_toplevel_icon_v1_interface;
+
+static const struct wl_interface *gm_xdg_toplevel_icon_v1_types[] = {
+	NULL,
+	&gm_xdg_toplevel_icon_v1_interface,
+	&gm_xdg_toplevel_interface,
+	&gm_xdg_toplevel_icon_v1_interface,
+	&gm_wl_buffer_interface,
+	NULL,
+};
+
+static const struct wl_message xdg_toplevel_icon_manager_v1_requests[] = {
+	{ "destroy", "", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "create_icon", "n", gm_xdg_toplevel_icon_v1_types + 1 },
+	{ "set_icon", "o?o", gm_xdg_toplevel_icon_v1_types + 2 },
+};
+
+static const struct wl_message xdg_toplevel_icon_manager_v1_events[] = {
+	{ "icon_size", "i", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "done", "", gm_xdg_toplevel_icon_v1_types + 0 },
+};
+
+GM_WL_PRIVATE const struct wl_interface gm_xdg_toplevel_icon_manager_v1_interface = {
+	"xdg_toplevel_icon_manager_v1", 1,
+	3, xdg_toplevel_icon_manager_v1_requests,
+	2, xdg_toplevel_icon_manager_v1_events,
+};
+
+static const struct wl_message xdg_toplevel_icon_v1_requests[] = {
+	{ "destroy", "", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "set_name", "s", gm_xdg_toplevel_icon_v1_types + 0 },
+	{ "add_buffer", "oi", gm_xdg_toplevel_icon_v1_types + 4 },
+};
+
+GM_WL_PRIVATE const struct wl_interface gm_xdg_toplevel_icon_v1_interface = {
+	"xdg_toplevel_icon_v1", 1,
+	3, xdg_toplevel_icon_v1_requests,
 	0, NULL,
 };
 
@@ -25731,6 +26025,9 @@ typedef struct {
     struct wl_data_device *dd;
     struct wp_fractional_scale_manager_v1 *fsm;
     struct wp_viewporter *vp;
+    struct xdg_toplevel_icon_manager_v1 *icm;
+    struct xdg_toplevel_icon_v1 *icon;
+    wl_shmbuf icon_buf;
     uint32_t comp_v, ddm_v;
     struct {
         struct wl_output *o;
@@ -26180,7 +26477,7 @@ static char *wl_read_fd(int fd, int ms, size_t *len)
     while (r) {
         long left = end - goome_now_ms();
         struct pollfd p = {fd, POLLIN, 0};
-        if (left <= 0 || poll(&p, 1, (int)left) <= 0) break;
+        if (left <= 0 || n > ((size_t)64 << 20) || poll(&p, 1, (int)left) <= 0) break;
         if (n + 4096 > cap) {
             char *m = realloc(r, cap * 2);
             if (!m) break;
@@ -26456,6 +26753,8 @@ static void wl_win_reg(void *d, struct wl_registry *r, uint32_t name, const char
         w->fsm = wl_registry_bind(r, name, &gm_wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, "wp_viewporter") && !w->vp)
         w->vp = wl_registry_bind(r, name, &gm_wp_viewporter_interface, 1);
+    else if (!strcmp(iface, "xdg_toplevel_icon_manager_v1") && !w->icm)
+        w->icm = wl_registry_bind(r, name, &gm_xdg_toplevel_icon_manager_v1_interface, 1);
     else if (!strcmp(iface, "wl_output")) {
         int i = 0;
         while (i < w->nouts && w->outs[i].o) i++;
@@ -26488,8 +26787,44 @@ static int wl_win_pump(wl_win *w, int ms)
     return 0;
 }
 
+static void wl_win_icon_drop(wl_win *w)
+{
+    if (w->icon) xdg_toplevel_icon_v1_destroy(w->icon);
+    w->icon = NULL;
+    wl_free_shm(&w->icon_buf);
+}
+
+static int wl_win_icon(wl_win *w, int commit)
+{
+    goome *g = w->g;
+    if (!w->icm) return gm_fail(g, GOOME_ENOTSUP, "this compositor has no xdg-toplevel-icon, the icon comes from the app id and its .desktop file");
+    if (!w->top) return GOOME_OK;
+    struct xdg_toplevel_icon_v1 *old = w->icon;
+    wl_shmbuf ob = w->icon_buf;
+    w->icon = NULL;
+    memset(&w->icon_buf, 0, sizeof(w->icon_buf));
+    int e = GOOME_OK;
+    if (g->icon) {
+        int side = g->icon_w > g->icon_h ? g->icon_w : g->icon_h, x0 = (side - g->icon_w) / 2, y0 = (side - g->icon_h) / 2;
+        if (wl_make_shm(w->shm, &w->icon_buf, side, side, side * 4, WL_SHM_FORMAT_ARGB8888)) {
+            uint32_t *px = w->icon_buf.data;
+            memset(px, 0, w->icon_buf.size);
+            for (int y = 0; y < g->icon_h; y++) memcpy(px + (size_t)(y + y0) * side + x0, g->icon + (size_t)y * g->icon_w, (size_t)g->icon_w * 4);
+            w->icon = xdg_toplevel_icon_manager_v1_create_icon(w->icm);
+            xdg_toplevel_icon_v1_add_buffer(w->icon, w->icon_buf.buf, 1);
+        } else
+            e = gm_fail(g, GOOME_ENOMEM, "no shared memory for the icon");
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(w->icm, w->top, w->icon);
+    if (commit) wl_surface_commit(w->surf);
+    if (old) xdg_toplevel_icon_v1_destroy(old);
+    wl_free_shm(&ob);
+    return e;
+}
+
 static void wl_win_unmap(wl_win *w)
 {
+    wl_win_icon_drop(w);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);
     if (w->xs) xdg_surface_destroy(w->xs);
@@ -26519,6 +26854,7 @@ static int wl_win_map(wl_win *w)
     xdg_toplevel_add_listener(w->top, &wl_wt_listener, w);
     xdg_toplevel_set_title(w->top, g->title);
     xdg_toplevel_set_app_id(w->top, g->title);
+    if (g->icon && w->icm) wl_win_icon(w, 0);
     if (w->decm) {
         w->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(w->decm, w->top);
         zxdg_toplevel_decoration_v1_add_listener(w->deco, &wl_wd_listener, w);
@@ -26678,6 +27014,11 @@ static int wl_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a && !w->surf) return wl_win_map(w);
         if (!a && w->surf) wl_win_unmap(w);
         break;
+    case GM_WIN_ICON: {
+        int e = wl_win_icon(w, 1);
+        wl_display_flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     wl_display_flush(w->dpy);
@@ -26699,11 +27040,20 @@ static int wl_write_all(int fd, const char *s, size_t n)
     sigaddset(&pipe_set, SIGPIPE);
     sigprocmask(SIG_BLOCK, &pipe_set, &old);
     int ok = 1;
+    long end = goome_now_ms() + 1000;
     while (n && ok) {
+        struct pollfd p = {fd, POLLOUT, 0};
+        long left = end - goome_now_ms();
+        int ready = left > 0 ? poll(&p, 1, (int)left) : 0;
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) {
+            ok = 0;
+            break;
+        }
         ssize_t r = write(fd, s, n);
-        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (r <= 0) ok = 0;
-        else s += r, n -= (size_t)r;
+        else s += r, n -= (size_t)r, end = goome_now_ms() + 1000;
     }
     struct timespec zero = {0, 0};
     while (sigtimedwait(&pipe_set, NULL, &zero) > 0) {
@@ -26717,7 +27067,7 @@ static void ds_send(void *d, struct wl_data_source *s, const char *m, int32_t fd
 {
     wl_win *w = d;
     int fl = fcntl(fd, F_GETFL);
-    if (fl >= 0) fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+    if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     const char *t = w->g->clip ? w->g->clip : "";
     wl_write_all(fd, t, strlen(t));
     close(fd);
@@ -26798,6 +27148,7 @@ static void wl_win_close(goome *g)
         if (w->decm) zxdg_decoration_manager_v1_destroy(w->decm);
         if (w->fsm) wp_fractional_scale_manager_v1_destroy(w->fsm);
         if (w->vp) wp_viewporter_destroy(w->vp);
+        if (w->icm) xdg_toplevel_icon_manager_v1_destroy(w->icm);
         if (w->wm) xdg_wm_base_destroy(w->wm);
         if (w->shm) wl_shm_destroy(w->shm);
         if (w->comp) wl_compositor_destroy(w->comp);
@@ -27634,7 +27985,7 @@ static void gn_save_token(const char *t)
     if (!gn.token_path[0]) return;
     char tmp[1110];
     snprintf(tmp, sizeof(tmp), "%s.tmp", gn.token_path);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return;
     size_t n = strlen(t);
     int ok = write(fd, t, n) == (ssize_t)n;
@@ -28021,6 +28372,15 @@ static void *w32_sym(HMODULE m, const char *name)
         void *w32_p_ = w32_sym(mod, name); \
         memcpy(&(dst), &w32_p_, sizeof(dst)); \
     } while (0)
+
+static HMODULE w32_sysdll(const char *name)
+{
+    char p[MAX_PATH + 32];
+    UINT n = GetSystemDirectoryA(p, MAX_PATH);
+    if (!n || n >= MAX_PATH) return NULL;
+    snprintf(p + n, sizeof(p) - n, "\\%s", name);
+    return LoadLibraryA(p);
+}
 
 static int w32_load_gdi(w32_gdi_fns *f, HMODULE *dll)
 {
@@ -28500,7 +28860,7 @@ static int w32_open(goome *g)
     w32.g = g;
     if (!w32_load_gdi(&w32.gdi, &w32.gdi_dll)) return gm_fail(g, GOOME_ENODISPLAY, "cant load gdi32.dll");
     HMODULE u = GetModuleHandleA("user32.dll");
-    w32.shcore = LoadLibraryA("shcore.dll");
+    w32.shcore = w32_sysdll("shcore.dll");
     w32.ntdll = GetModuleHandleA("ntdll.dll");
     W32_LOAD(w32.ulw_indirect, u, "UpdateLayeredWindowIndirect");
     W32_LOAD(w32.set_affinity, u, "SetWindowDisplayAffinity");
@@ -28821,6 +29181,7 @@ typedef struct {
     int ndrop;
     gm_hotkey hk[GM_MAX_HK];
     int nreg, grab;
+    HICON icon;
 } w32_win;
 
 static struct {
@@ -29087,9 +29448,13 @@ static int w32_clip_take(goome *g, HWND h, char **out)
     const WCHAR *ws = d ? GlobalLock(d) : NULL;
     int e = GOOME_OK;
     if (ws) {
-        int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, NULL, 0, NULL, NULL);
-        char *s = n > 0 ? malloc((size_t)n) : NULL;
-        if (s && WideCharToMultiByte(CP_UTF8, 0, ws, -1, s, n, NULL, NULL) > 0) {
+        size_t max = GlobalSize(d) / sizeof(WCHAR), wn = 0;
+        if (max > 0x1FFFFFFF) max = 0x1FFFFFFF;
+        while (wn < max && ws[wn]) wn++;
+        int n = wn ? WideCharToMultiByte(CP_UTF8, 0, ws, (int)wn, NULL, 0, NULL, NULL) : 0;
+        char *s = !wn || n > 0 ? malloc((size_t)n + 1) : NULL;
+        if (s && (!wn || WideCharToMultiByte(CP_UTF8, 0, ws, (int)wn, s, n, NULL, NULL) > 0)) {
+            s[n] = 0;
             int k = 0;
             for (int i = 0; s[i]; i++)
                 if (!(s[i] == '\r' && s[i + 1] == '\n')) s[k++] = s[i];
@@ -29097,7 +29462,7 @@ static int w32_clip_take(goome *g, HWND h, char **out)
             *out = s;
         } else {
             free(s);
-            if (n > 0) e = gm_fail(g, GOOME_ENOMEM, "no memory for the clipboard");
+            if (!wn || n > 0) e = gm_fail(g, GOOME_ENOMEM, "no memory for the clipboard");
         }
         GlobalUnlock(d);
     }
@@ -29401,7 +29766,7 @@ static int w32w_load(goome *g)
     memset(&w32x, 0, sizeof(w32x));
     if (!w32_load_gdi(&w32x.gdi, &w32x.gdi_dll)) return gm_fail(g, GOOME_ENODISPLAY, "cant load gdi32.dll");
     HMODULE u = GetModuleHandleA("user32.dll");
-    w32x.shcore = LoadLibraryA("shcore.dll");
+    w32x.shcore = w32_sysdll("shcore.dll");
     W32_LOAD(w32x.dpi_for_win, u, "GetDpiForWindow");
     W32_LOAD(w32x.adjust, u, "AdjustWindowRectExForDpi");
     W32_LOAD(w32x.ulw_indirect, u, "UpdateLayeredWindowIndirect");
@@ -29433,6 +29798,30 @@ static void w32w_title(w32_win *w)
     if (!MultiByteToWideChar(CP_UTF8, 0, w->g->title, -1, t, 64)) t[0] = 0;
     t[63] = 0;
     SetWindowTextW(w->win, t);
+}
+
+static int w32w_icon(goome *g, w32_win *w)
+{
+    HICON ic = NULL;
+    if (g->icon) {
+        int iw = g->icon_w, ih = g->icon_h, mrow = ((iw + 31) / 32) * 4;
+        size_t n = sizeof(BITMAPINFOHEADER) + (size_t)iw * ih * 4 + (size_t)mrow * ih;
+        unsigned char *res = calloc(1, n);
+        if (!res) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        BITMAPINFOHEADER *bi = (BITMAPINFOHEADER *)res;
+        bi->biSize = sizeof(*bi), bi->biWidth = iw, bi->biHeight = ih * 2, bi->biPlanes = 1, bi->biBitCount = 32;
+        uint32_t *px = (uint32_t *)(res + sizeof(*bi));
+        for (int y = 0; y < ih; y++)
+            for (int x = 0; x < iw; x++) px[(size_t)(ih - 1 - y) * iw + x] = gm_unpremul(g->icon[(size_t)y * iw + x]);
+        ic = CreateIconFromResourceEx(res, (DWORD)n, TRUE, 0x00030000, iw, ih, LR_DEFAULTCOLOR);
+        free(res);
+        if (!ic) return gm_fail(g, GOOME_EARG, "windows didnt take the icon (error %lu)", GetLastError());
+    }
+    SendMessageW(w->win, WM_SETICON, ICON_BIG, (LPARAM)ic);
+    SendMessageW(w->win, WM_SETICON, ICON_SMALL, (LPARAM)ic);
+    if (w->icon) DestroyIcon(w->icon);
+    w->icon = ic;
+    return GOOME_OK;
 }
 
 static const gm_ov *w32w_table(void);
@@ -29741,6 +30130,7 @@ static int w32w_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_SHOW:
         ShowWindow(w->win, a ? SW_SHOW : SW_HIDE);
         return GOOME_OK;
+    case GM_WIN_ICON: return w32w_icon(g, w);
     }
     return gm_fail(g, GOOME_ENOTSUP, "win32 cant do window op %d", op);
 }
@@ -29765,6 +30155,7 @@ static void w32w_close(goome *g)
             SetWindowLongPtrW(w->win, GWLP_USERDATA, 0);
             DestroyWindow(w->win);
         }
+        if (w->icon) DestroyIcon(w->icon);
         if (w->dc) w32x.gdi.del_dc(w->dc);
         if (w->bmp) w32x.gdi.del_obj(w->bmp);
         if (w->cdc) w32x.gdi.del_dc(w->cdc);
@@ -31460,6 +31851,25 @@ static void mac_wstate(mac_win *w, int st)
     }
 }
 
+static int mac_wicon(goome *g, mac_win *w)
+{
+    if (!g->icon) {
+        mac_vi(mac_app(), "setApplicationIconImage:", NULL);
+        return GOOME_OK;
+    }
+    void *ctx = mac.CGBitmapContextCreate(g->icon, (size_t)g->icon_w, (size_t)g->icon_h, 8, (size_t)g->icon_w * 4, w->rgb, 2 | (2 << 12));
+    void *img = ctx ? mac.CGBitmapContextCreateImage(ctx) : NULL;
+    if (ctx) mac.CGContextRelease(ctx);
+    if (!img) return gm_fail(g, GOOME_ENOMEM, "coregraphics couldnt make the icon image");
+    mac_sz sz = {g->icon_w, g->icon_h};
+    mac_id ns = ((mac_id(*)(mac_id, mac_sel, void *, mac_sz))mac.msg)(mac_i(mac_c("NSImage"), "alloc"), mac_s("initWithCGImage:size:"), img, sz);
+    mac.CGImageRelease(img);
+    if (!ns) return gm_fail(g, GOOME_ENOMEM, "appkit couldnt make the icon image");
+    mac_vi(mac_app(), "setApplicationIconImage:", ns);
+    mac_v(ns, "release");
+    return GOOME_OK;
+}
+
 static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
 {
     mac_win *w = g->ov_priv;
@@ -31521,6 +31931,7 @@ static int mac_wwin(goome *g, int op, int a, int b, int *ra, int *rb)
         } else
             mac_vi(w->win, "orderOut:", NULL);
         break;
+    case GM_WIN_ICON: e = mac_wicon(g, w); break;
     default: e = gm_fail(g, GOOME_ENOTSUP, "macos cant do window op %d", op);
     }
     mac.pool_pop(pool);
@@ -32322,6 +32733,7 @@ static void as_edit(goome *g, const gm_ax *a, int i, int pos, int del, const cha
     int len;
     const char *t = gm_ax_str(a, i, &len);
     int b0 = gm_ax_bytes(t, len, pos), b1 = gm_ax_bytes(t, len, pos + del);
+    if (b1 < b0) b1 = b0;
     size_t il = ins ? strlen(ins) : 0;
     char *o = malloc((size_t)len + il + 1);
     if (!o) return;
@@ -32897,6 +33309,7 @@ static struct {
     BOOL(WINAPI *listening)(void);
     HRESULT(WINAPI *disconnect)(void *);
     BSTR(WINAPI *bstr)(const OLECHAR *);
+    void(WINAPI *bfree)(BSTR);
     SAFEARRAY *(WINAPI *arr)(VARTYPE, LONG, ULONG);
     HRESULT(WINAPI *put)(SAFEARRAY *, LONG *, void *);
 } ua_lib;
@@ -32930,6 +33343,7 @@ static int ua_load(void)
     ua_lib.listening = (BOOL(WINAPI *)(void))(void (*)(void))GetProcAddress(ua_lib.core, "UiaClientsAreListening");
     ua_lib.disconnect = (HRESULT(WINAPI *)(void *))(void (*)(void))GetProcAddress(ua_lib.core, "UiaDisconnectProvider");
     ua_lib.bstr = (BSTR(WINAPI *)(const OLECHAR *))(void (*)(void))GetProcAddress(ua_lib.ole, "SysAllocString");
+    ua_lib.bfree = (void(WINAPI *)(BSTR))(void (*)(void))GetProcAddress(ua_lib.ole, "SysFreeString");
     ua_lib.arr = (SAFEARRAY * (WINAPI *)(VARTYPE, LONG, ULONG))(void (*)(void))GetProcAddress(ua_lib.ole, "SafeArrayCreateVector");
     ua_lib.put = (HRESULT(WINAPI *)(SAFEARRAY *, LONG *, void *))(void (*)(void))GetProcAddress(ua_lib.ole, "SafeArrayPutElement");
     ua_lib.ok = ua_lib.ret && ua_lib.host && ua_lib.raise && ua_lib.prop && ua_lib.bstr && ua_lib.arr && ua_lib.put;
@@ -33530,6 +33944,7 @@ void gm_axp_event(goome *g, int ev, int i, int old)
     case GM_AXE_NAME:
         V_VT(&v) = VT_BSTR, V_BSTR(&v) = ua_bstr(a->n[i].label, -1);
         ua_changed(h, a->n[i].id, 30005, v);
+        if (ua_lib.bfree) ua_lib.bfree(V_BSTR(&v));
         break;
     case GM_AXE_VALUE:
         if (a->x[i].kind & GM_AXK_RANGE) {
@@ -33540,6 +33955,7 @@ void gm_axp_event(goome *g, int ev, int i, int old)
             const char *s = gm_ax_str(a, i, &len);
             V_VT(&v) = VT_BSTR, V_BSTR(&v) = ua_bstr(s, len);
             ua_changed(h, a->n[i].id, 30045, v);
+            if (ua_lib.bfree) ua_lib.bfree(V_BSTR(&v));
         }
         break;
     case GM_AXE_STATE: {

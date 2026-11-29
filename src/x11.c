@@ -948,7 +948,7 @@ static int x11_wm_on(x11_dpy *d, x11_xid root)
     x11_err = 0;
     int r = X11.GetWindowProperty(d, root, X11.InternAtom(d, "_NET_SUPPORTING_WM_CHECK", 0), 0, 1, 0, 33, &type, &fmt, &n, &after,
                                   (unsigned char **)&w);
-    int yes = r == 0 && !x11_err && w && n == 1 && *w;
+    int yes = r == 0 && !x11_err && w && fmt == 32 && n == 1 && *w;
     if (w) X11.Free(w);
     return yes;
 }
@@ -1040,7 +1040,7 @@ static x11_xid x11_active(void)
     unsigned long n = 0, after = 0;
     x11_err = 0;
     if (X11.GetWindowProperty(x11.dpy, x11.root, X11.InternAtom(x11.dpy, "_NET_ACTIVE_WINDOW", 0), 0, 1, 0, 33, &type, &fmt, &n, &after,
-                              (unsigned char **)&w) == 0 && !x11_err && w && n == 1)
+                              (unsigned char **)&w) == 0 && !x11_err && w && fmt == 32 && n == 1)
         got = *w;
     if (w) X11.Free(w);
     if (!got) X11.GetInputFocus(x11.dpy, &got, &rev);
@@ -1168,14 +1168,14 @@ enum {
     X11_A_PROTOCOLS, X11_A_DELETE, X11_A_PING, X11_A_NAME, X11_A_UTF8, X11_A_CLIPBOARD, X11_A_TARGETS, X11_A_SEL, X11_A_DND,
     X11_A_STATE, X11_A_MAXV, X11_A_MAXH, X11_A_FULL, X11_A_HIDDEN, X11_A_ABOVE, X11_A_MOVERESIZE, X11_A_CHANGE_STATE, X11_A_WM_STATE,
     X11_A_AWARE, X11_A_ENTER, X11_A_POSITION, X11_A_STATUS, X11_A_LEAVE, X11_A_DROP, X11_A_FINISHED, X11_A_DNDSEL, X11_A_TYPELIST,
-    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_N
+    X11_A_COPY, X11_A_URILIST, X11_A_INCR, X11_A_RM, X11_A_STRING, X11_A_TEXT, X11_A_PLAIN, X11_A_ICON, X11_A_N
 };
 static const char *x11_anames[X11_A_N] = {
     "WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_NET_WM_NAME", "UTF8_STRING", "CLIPBOARD", "TARGETS", "GOOME_SEL", "GOOME_DND",
     "_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_HIDDEN",
     "_NET_WM_STATE_ABOVE", "_NET_WM_MOVERESIZE", "WM_CHANGE_STATE", "WM_STATE", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus",
     "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "INCR",
-    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8"};
+    "RESOURCE_MANAGER", "STRING", "TEXT", "text/plain;charset=utf-8", "_NET_WM_ICON"};
 
 typedef struct {
     x11_dpy *dpy;
@@ -1306,6 +1306,22 @@ static void x11_win_title(goome *g, x11_win *w)
 {
     X11.StoreName(w->dpy, w->win, g->title);
     X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_NAME], w->a[X11_A_UTF8], 8, 0, (const unsigned char *)g->title, (int)strlen(g->title));
+}
+
+static int x11_win_icon(goome *g, x11_win *w)
+{
+    if (!g->icon) {
+        X11.DeleteProperty(w->dpy, w->win, w->a[X11_A_ICON]);
+        return GOOME_OK;
+    }
+    size_t n = (size_t)g->icon_w * g->icon_h;
+    unsigned long *d = malloc((n + 2) * sizeof(*d));
+    if (!d) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+    d[0] = (unsigned long)g->icon_w, d[1] = (unsigned long)g->icon_h;
+    for (size_t i = 0; i < n; i++) d[i + 2] = gm_unpremul(g->icon[i]);
+    X11.ChangeProperty(w->dpy, w->win, w->a[X11_A_ICON], X11_XA_CARDINAL, 32, 0, (unsigned char *)d, (int)(n + 2));
+    free(d);
+    return GOOME_OK;
 }
 
 static void x11_win_send(x11_win *w, x11_xid to, x11_xid win, int type, long a, long b, long c, long d, long e)
@@ -1540,7 +1556,7 @@ static int x11_win_has_uris(x11_win *w, const long *l)
     unsigned long n = 0, after = 0;
     x11_err = 0;
     X11.GetWindowProperty(w->dpy, (x11_xid)l[0], w->a[X11_A_TYPELIST], 0, 256, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&list);
-    for (unsigned long i = 0; list && !x11_err && i < n; i++)
+    for (unsigned long i = 0; list && !x11_err && fmt == 32 && i < n; i++)
         if (list[i] == w->a[X11_A_URILIST]) ok = 1;
     if (list) X11.Free(list);
     return ok;
@@ -1742,7 +1758,7 @@ static int x11_win_get_state(x11_win *w)
     x11_xid type = 0, *st = NULL;
     int fmt = 0, max = 0, full = 0, hid = 0;
     unsigned long n = 0, after = 0;
-    if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_STATE], 0, 64, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&st) == 0 && st)
+    if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_STATE], 0, 64, 0, X11_XA_ATOM, &type, &fmt, &n, &after, (unsigned char **)&st) == 0 && st && fmt == 32)
         for (unsigned long i = 0; i < n; i++) {
             if (st[i] == w->a[X11_A_MAXV] || st[i] == w->a[X11_A_MAXH]) max++;
             if (st[i] == w->a[X11_A_FULL]) full = 1;
@@ -1752,7 +1768,7 @@ static int x11_win_get_state(x11_win *w)
     long *ws = NULL;
     n = 0;
     if (X11.GetWindowProperty(w->dpy, w->win, w->a[X11_A_WM_STATE], 0, 2, 0, w->a[X11_A_WM_STATE], &type, &fmt, &n, &after, (unsigned char **)&ws) == 0 && ws &&
-        n && ws[0] == 3)
+        fmt == 32 && n && ws[0] == 3)
         hid = 1;
     if (ws) X11.Free(ws);
     return hid ? GOOME_STATE_MINIMIZED : full ? GOOME_STATE_FULLSCREEN : max == 2 ? GOOME_STATE_MAXIMIZED : GOOME_STATE_NORMAL;
@@ -1807,6 +1823,11 @@ static int x11_win_op(goome *g, int op, int a, int b, int *ra, int *rb)
         if (a) X11.MapRaised(w->dpy, w->win), w->mapped = 1;
         else X11.UnmapWindow(w->dpy, w->win), w->mapped = 0;
         break;
+    case GM_WIN_ICON: {
+        int e = x11_win_icon(g, w);
+        X11.Flush(w->dpy);
+        return e;
+    }
     default: return GOOME_ENOTSUP;
     }
     X11.Flush(w->dpy);
@@ -2244,8 +2265,10 @@ static int x11i_lookup(goome *g, x11_input_ev *k)
         unsigned cp = psym >= 0x20 && psym <= 0xff ? (unsigned)psym : (psym & 0xff000000ul) == 0x01000000ul ? (unsigned)(psym & 0xffffff) : 0;
         if (cp) want[x11_utf8(want, cp)] = 0;
         if (!k->detail || strcmp(want, buf)) {
-            if ((unsigned char)buf[0] >= 32 && buf[0] != 127) gm_ime_push(g, GOOME_TEXT, buf, n, 0);
-            done = 1;
+            if ((unsigned char)buf[0] >= 32 && buf[0] != 127) {
+                gm_ime_push(g, GOOME_TEXT, buf, n, 0);
+                done = 1;
+            }
         }
     }
     if (buf != small) free(buf);

@@ -26,7 +26,7 @@ if [ "${1:-}" = asan ]; then
   export LSAN_OPTIONS=suppressions=$S/lsan.supp
 fi
 mkdir -p bin
-for f in "$repo"/examples/hello.c "$repo"/examples/grab.c "$repo"/examples/app.c "$repo"/tests/x11_probe.c "$repo"/tests/win_two.c "$repo"/tests/grab_ui.c "$repo"/tests/late_hits.c "$repo"/tests/ime_ui.c; do
+for f in "$repo"/examples/hello.c "$repo"/examples/grab.c "$repo"/examples/app.c "$repo"/tests/x11_probe.c "$repo"/tests/win_two.c "$repo"/tests/grab_ui.c "$repo"/tests/late_hits.c "$repo"/tests/ime_ui.c "$repo"/tests/win_icon.c; do
   cc "${cflags[@]}" -o "bin/$(basename "${f%.c}")" "$f" "$repo"/src/*.c || exit 1
 done
 B=$S/bin
@@ -137,7 +137,7 @@ EOF
 python3 px.py pattern pat.ppm 1280 720
 
 xpid=
-stop_x() { pkill -P $$ -f 'xev|display|picom|hello|probe|xfwm4|app|xsel|win_two|late_hits' 2>/dev/null; [ -n "$xpid" ] && kill "$xpid" 2>/dev/null; wait 2>/dev/null; xpid=; }
+stop_x() { pkill -P $$ -f 'xev|display|picom|hello|probe|xfwm4|app|xsel|win_two|late_hits|win_icon' 2>/dev/null; [ -n "$xpid" ] && kill "$xpid" 2>/dev/null; wait 2>/dev/null; xpid=; }
 start_x() { # size, compositor 0/1
   Xvfb "$DPY" -screen 0 "$1"x24 -nolisten tcp -noreset >"xvfb-$tag.log" 2>&1 &
   xpid=$!
@@ -455,6 +455,18 @@ run_win() {
     if kill -0 $ap 2>/dev/null; then no "$tag two windows: exits"; kill $ap; else wait $ap; rc=$?; check "$tag two windows: exits cleanly (rc $rc)" test $rc = 0; fi
     check "$tag asan/ubsan: two windows clean" bash -c "! grep -qE 'ERROR: (Address|Leak)Sanitizer|runtime error' two-$tag.err"
   fi
+  "$B/win_icon" 4 clear >"icon-$tag.log" 2>"icon-$tag.err" &
+  ap=$!
+  waitfor "icon-$tag.log" "^icon " 40
+  sleep 0.3
+  local iw; iw=$(xdotool search --name '^goome icon$' | head -1)
+  check "$tag icon: goome_window_icon ok" grep -q '^icon ok$' "icon-$tag.log"
+  check "$tag icon: _NET_WM_ICON is 24x16, straight alpha ($(W icon "$iw"))" test "$(W icon "$iw")" = "24 16 ffe5484d 80307cf5 386"
+  waitfor "icon-$tag.log" "^cleared " 40
+  sleep 0.3
+  check "$tag icon: NULL takes it off again" test "$(W icon "$iw")" = none
+  wait $ap 2>/dev/null
+  check "$tag asan/ubsan: icon clean" bash -c "! grep -qE 'ERROR: (Address|Leak)Sanitizer|runtime error' icon-$tag.err"
   if [ "$comp" = 1 ]; then
     "$B/app" transparent borderless >"app-$tag-t.log" 2>&1 &
     ap=$!

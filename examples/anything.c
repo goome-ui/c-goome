@@ -208,7 +208,7 @@ static void look(goome_ui *u, world *w, int k, const char *title, double x, doub
 
 static void simple(goome_ui *u, world *w, double x, double y, double ww, double hh)
 {
-    static const char *const starts[] = {"theme_make", "Dark", "Light", "Midnight", "Paper", "Mint", "High contrast", "Rose"};
+    static const char *const starts[] = {"theme_make", "Dark", "Light", "Midnight", "Paper", "Mint", "High contrast", "Rose", "Sky"};
     static const char *const code[] = {"goome_theme t = *goome_ui_theme(u);", "goome_ui_theme_make(&t, 0xFF8B5CF6, 1, 12);", "goome_ui_push_theme(u, &t);"};
     goome_theme t = *goome_ui_theme(u);
     if (w->start == 0) goome_ui_theme_make(&t, 0xFF8B5CF6, 1, 12);
@@ -223,7 +223,7 @@ static void simple(goome_ui *u, world *w, double x, double y, double ww, double 
         for (int i = 0; i < 3; i++) goome_ui_label(u, "%s", code[i]);
         goome_ui_pop(u, 2);
         goome_ui_space(u, 4);
-        goome_ui_combo(u, "Start from", &w->start, starts, 8);
+        goome_ui_combo(u, "Start from", &w->start, starts, 9);
         goome_ui_slider(u, "UI size", &w->zoom, 0.8, 1.3, "%.2fx");
         goome_ui_separator(u);
         card *c = &w->c[NLOOK];

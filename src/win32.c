@@ -109,6 +109,15 @@ static void *w32_sym(HMODULE m, const char *name)
         memcpy(&(dst), &w32_p_, sizeof(dst)); \
     } while (0)
 
+static HMODULE w32_sysdll(const char *name)
+{
+    char p[MAX_PATH + 32];
+    UINT n = GetSystemDirectoryA(p, MAX_PATH);
+    if (!n || n >= MAX_PATH) return NULL;
+    snprintf(p + n, sizeof(p) - n, "\\%s", name);
+    return LoadLibraryA(p);
+}
+
 static int w32_load_gdi(w32_gdi_fns *f, HMODULE *dll)
 {
     if (*dll) return 1;
@@ -587,7 +596,7 @@ static int w32_open(goome *g)
     w32.g = g;
     if (!w32_load_gdi(&w32.gdi, &w32.gdi_dll)) return gm_fail(g, GOOME_ENODISPLAY, "cant load gdi32.dll");
     HMODULE u = GetModuleHandleA("user32.dll");
-    w32.shcore = LoadLibraryA("shcore.dll");
+    w32.shcore = w32_sysdll("shcore.dll");
     w32.ntdll = GetModuleHandleA("ntdll.dll");
     W32_LOAD(w32.ulw_indirect, u, "UpdateLayeredWindowIndirect");
     W32_LOAD(w32.set_affinity, u, "SetWindowDisplayAffinity");
@@ -908,6 +917,7 @@ typedef struct {
     int ndrop;
     gm_hotkey hk[GM_MAX_HK];
     int nreg, grab;
+    HICON icon;
 } w32_win;
 
 static struct {
@@ -1174,9 +1184,13 @@ static int w32_clip_take(goome *g, HWND h, char **out)
     const WCHAR *ws = d ? GlobalLock(d) : NULL;
     int e = GOOME_OK;
     if (ws) {
-        int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, NULL, 0, NULL, NULL);
-        char *s = n > 0 ? malloc((size_t)n) : NULL;
-        if (s && WideCharToMultiByte(CP_UTF8, 0, ws, -1, s, n, NULL, NULL) > 0) {
+        size_t max = GlobalSize(d) / sizeof(WCHAR), wn = 0;
+        if (max > 0x1FFFFFFF) max = 0x1FFFFFFF;
+        while (wn < max && ws[wn]) wn++;
+        int n = wn ? WideCharToMultiByte(CP_UTF8, 0, ws, (int)wn, NULL, 0, NULL, NULL) : 0;
+        char *s = !wn || n > 0 ? malloc((size_t)n + 1) : NULL;
+        if (s && (!wn || WideCharToMultiByte(CP_UTF8, 0, ws, (int)wn, s, n, NULL, NULL) > 0)) {
+            s[n] = 0;
             int k = 0;
             for (int i = 0; s[i]; i++)
                 if (!(s[i] == '\r' && s[i + 1] == '\n')) s[k++] = s[i];
@@ -1184,7 +1198,7 @@ static int w32_clip_take(goome *g, HWND h, char **out)
             *out = s;
         } else {
             free(s);
-            if (n > 0) e = gm_fail(g, GOOME_ENOMEM, "no memory for the clipboard");
+            if (!wn || n > 0) e = gm_fail(g, GOOME_ENOMEM, "no memory for the clipboard");
         }
         GlobalUnlock(d);
     }
@@ -1488,7 +1502,7 @@ static int w32w_load(goome *g)
     memset(&w32x, 0, sizeof(w32x));
     if (!w32_load_gdi(&w32x.gdi, &w32x.gdi_dll)) return gm_fail(g, GOOME_ENODISPLAY, "cant load gdi32.dll");
     HMODULE u = GetModuleHandleA("user32.dll");
-    w32x.shcore = LoadLibraryA("shcore.dll");
+    w32x.shcore = w32_sysdll("shcore.dll");
     W32_LOAD(w32x.dpi_for_win, u, "GetDpiForWindow");
     W32_LOAD(w32x.adjust, u, "AdjustWindowRectExForDpi");
     W32_LOAD(w32x.ulw_indirect, u, "UpdateLayeredWindowIndirect");
@@ -1520,6 +1534,30 @@ static void w32w_title(w32_win *w)
     if (!MultiByteToWideChar(CP_UTF8, 0, w->g->title, -1, t, 64)) t[0] = 0;
     t[63] = 0;
     SetWindowTextW(w->win, t);
+}
+
+static int w32w_icon(goome *g, w32_win *w)
+{
+    HICON ic = NULL;
+    if (g->icon) {
+        int iw = g->icon_w, ih = g->icon_h, mrow = ((iw + 31) / 32) * 4;
+        size_t n = sizeof(BITMAPINFOHEADER) + (size_t)iw * ih * 4 + (size_t)mrow * ih;
+        unsigned char *res = calloc(1, n);
+        if (!res) return gm_fail(g, GOOME_ENOMEM, "out of memory");
+        BITMAPINFOHEADER *bi = (BITMAPINFOHEADER *)res;
+        bi->biSize = sizeof(*bi), bi->biWidth = iw, bi->biHeight = ih * 2, bi->biPlanes = 1, bi->biBitCount = 32;
+        uint32_t *px = (uint32_t *)(res + sizeof(*bi));
+        for (int y = 0; y < ih; y++)
+            for (int x = 0; x < iw; x++) px[(size_t)(ih - 1 - y) * iw + x] = gm_unpremul(g->icon[(size_t)y * iw + x]);
+        ic = CreateIconFromResourceEx(res, (DWORD)n, TRUE, 0x00030000, iw, ih, LR_DEFAULTCOLOR);
+        free(res);
+        if (!ic) return gm_fail(g, GOOME_EARG, "windows didnt take the icon (error %lu)", GetLastError());
+    }
+    SendMessageW(w->win, WM_SETICON, ICON_BIG, (LPARAM)ic);
+    SendMessageW(w->win, WM_SETICON, ICON_SMALL, (LPARAM)ic);
+    if (w->icon) DestroyIcon(w->icon);
+    w->icon = ic;
+    return GOOME_OK;
 }
 
 static const gm_ov *w32w_table(void);
@@ -1828,6 +1866,7 @@ static int w32w_win(goome *g, int op, int a, int b, int *ra, int *rb)
     case GM_WIN_SHOW:
         ShowWindow(w->win, a ? SW_SHOW : SW_HIDE);
         return GOOME_OK;
+    case GM_WIN_ICON: return w32w_icon(g, w);
     }
     return gm_fail(g, GOOME_ENOTSUP, "win32 cant do window op %d", op);
 }
@@ -1852,6 +1891,7 @@ static void w32w_close(goome *g)
             SetWindowLongPtrW(w->win, GWLP_USERDATA, 0);
             DestroyWindow(w->win);
         }
+        if (w->icon) DestroyIcon(w->icon);
         if (w->dc) w32x.gdi.del_dc(w->dc);
         if (w->bmp) w32x.gdi.del_obj(w->bmp);
         if (w->cdc) w32x.gdi.del_dc(w->cdc);

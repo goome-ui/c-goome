@@ -34,7 +34,7 @@ build() {
   local objs=()
   for f in src/*.c; do cc "${fl[@]}" -c "$f" -o "$BIN/obj/$(basename "${f%.c}").o" || return 1; objs+=("$BIN/obj/$(basename "${f%.c}").o"); done
   rm -f "$BIN/libgoome.a"; ar rcs "$BIN/libgoome.a" "${objs[@]}"
-  for f in examples/hello.c examples/grab.c examples/app.c tests/wl_watch.c tests/win_two.c tests/grab_ui.c tests/ime_ui.c; do cc "${fl[@]}" -o "$BIN/$(basename "${f%.c}")" "$f" "$BIN/libgoome.a" || return 1; done
+  for f in examples/hello.c examples/grab.c examples/app.c tests/wl_watch.c tests/win_two.c tests/grab_ui.c tests/ime_ui.c tests/win_icon.c; do cc "${fl[@]}" -o "$BIN/$(basename "${f%.c}")" "$f" "$BIN/libgoome.a" || return 1; done
   cc -O1 -I"$INC" -o "$S/wl_vptr" tests/wl_vptr.c -l:libwayland-client.so.0
 }
 
@@ -491,6 +491,47 @@ opens_clean() {
   check "fail logs sanitizer clean" san_clean "$O/nodpy.log" "$O/baddpy.log"
 }
 
+reds() { python3 - "$1" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read().split(b"\n", 3)
+w, h = map(int, d[1].split()); px = d[3]
+print(sum(1 for i in range(0, w * h * 3, 3) if px[i] > 200 and px[i + 1] < 100 and px[i + 2] < 100))
+PY
+}
+
+icon_run() {
+  start_sway icon "output HEADLESS-1 resolution 1280x720 position 0 0"
+  local L=$O/icon-sway.log
+  GOOME_BACKEND=wayland "$BIN/win_icon" 1 > "$L" 2>&1
+  check "icon on sway: ENOTSUP, no xdg-toplevel-icon there" grep -q "^icon .*xdg-toplevel-icon" "$L"
+  check "icon on sway sanitizers" san_clean "$L"
+  stop_sway
+  if ! command -v labwc >/dev/null; then echo "skip window icon on labwc, no labwc"; return; fi
+  local rt=$S/lrt
+  rm -rf "$rt"; mkdir -p "$rt"; chmod 700 "$rt"
+  L=$O/icon-labwc.log
+  XDG_RUNTIME_DIR=$rt labwc > "$O/labwc.log" 2>&1 &
+  local lp=$!
+  for _ in $(seq 60); do [ -S "$rt/wayland-0" ] && break; sleep 0.1; done
+  XDG_RUNTIME_DIR=$rt WAYLAND_DISPLAY=wayland-0 WAYLAND_DEBUG=1 GOOME_BACKEND=wayland "$BIN/win_icon" 5 clear > "$L" 2>&1 &
+  local ap=$!
+  waitfor "$L" "^icon " 40
+  sleep 0.8
+  XDG_RUNTIME_DIR=$rt WAYLAND_DISPLAY=wayland-0 grim -t ppm "$O/icon-on.ppm"
+  waitfor "$L" "^cleared " 40
+  sleep 0.8
+  XDG_RUNTIME_DIR=$rt WAYLAND_DISPLAY=wayland-0 grim -t ppm "$O/icon-off.ppm"
+  wait $ap
+  kill $lp 2>/dev/null; wait $lp 2>/dev/null
+  check "icon on labwc: goome_window_icon ok" grep -q "^icon ok$" "$L"
+  check "icon on labwc: square buffer added and set" grep -qE "xdg_toplevel_icon_manager_v1#[0-9]+\.set_icon\(xdg_toplevel#[0-9]+, xdg_toplevel_icon_v1#" "$L"
+  check "icon on labwc: NULL resets it" grep -qE "set_icon\(xdg_toplevel#[0-9]+, nil\)" "$L"
+  check "icon on labwc: no protocol error" bash -c "! grep -qiE 'protocol error|error [0-9]+:' '$L'"
+  local on off; on=$(reds "$O/icon-on.ppm"); off=$(reds "$O/icon-off.ppm")
+  check "icon on labwc: shows up in the title bar ($on red px, $off after NULL)" test "$on" -gt 50 -a "$off" = 0
+  check "icon on labwc sanitizers" san_clean "$L"
+}
+
 build || { echo "FAIL build"; exit 1; }
 [ -f "$S/bg.png" ] || $IMG bg 1280 720 "$S/bg.png" "$S/bg.ppm"
 if [ -z "${WL_ONLY:-}" ] || [ "$WL_ONLY" = grab ]; then grab_run; fi
@@ -507,6 +548,7 @@ WESTON=${WESTON:-$(command -v weston)} WESTON_SHOT=${WESTON_SHOT:-$(command -v w
 if [ "${WL_ONLY:-}" != grab ]; then
   if [ -x "$WLCOPY" ]; then win_run; else echo "skip window mode, no wl-clipboard"; fi
   if [ -n "$WESTON" ] && [ -n "$WESTON_SHOT" ]; then weston_run; else echo "skip client side title bar on weston, no weston"; fi
+  icon_run
 fi
 stop_sway
 [ "$nfail" = 0 ] && rm -f "$O"/*.ppm

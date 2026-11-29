@@ -422,6 +422,7 @@ static void offscreen(void)
     CHECK(goome_window_size(g, 320, 160) == GOOME_OK && goome_monitors(g, &m, 1) == 1 && m.area.w == 320);
     CHECK(goome_window_title(g, "renamed") == GOOME_OK && goome_monitors(g, &m, 1) == 1 && !strcmp(m.name, "renamed"));
     CHECK(goome_window_pos(g, NULL, NULL, 0) == GOOME_ENOTSUP);
+    CHECK(goome_window_icon(g, NULL) == GOOME_ENOTSUP);
 
     char buf[8];
     CHECK(goome_clipboard_get(g, buf, sizeof(buf)) == 0 && buf[0] == 0);
@@ -581,6 +582,19 @@ static void window_mode(void)
     CHECK(goome_window_state(g, GOOME_STATE_MAXIMIZED) == GOOME_OK && goome_window_get_state(g) == GOOME_STATE_MAXIMIZED);
     CHECK(goome_window_state(g, 9) == GOOME_EARG);
     CHECK(goome_window_drag(g, GOOME_EDGE_LEFT) == GOOME_OK && goome_window_show(g, 1) == GOOME_OK);
+    uint32_t ic[6] = {0xFFE5484Du, 0x802F7BF6u, 0, 0xFF45B934u, 0x40FFFFFFu, 0xFF000000u};
+    goome_bitmap ib, bad;
+    CHECK(goome_bitmap_from_argb(ic, 3, 2, &ib) == GOOME_OK);
+    CHECK(goome_window_icon(g, &ib) == GOOME_OK && goome_window_icon(g, NULL) == GOOME_OK && goome_window_icon(g, &ib) == GOOME_OK);
+    bad = ib, bad.w = 0;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.px = NULL;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.stride = 2;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG);
+    bad = ib, bad.w = 1025;
+    CHECK(goome_window_icon(g, &bad) == GOOME_EARG && goome_window_icon(NULL, &ib) == GOOME_EARG);
+    goome_bitmap_free(&ib);
     char buf[32];
     CHECK(goome_clipboard_set(g, "copied") == GOOME_OK && goome_clipboard_get(g, buf, sizeof(buf)) == 6 && !strcmp(buf, "copied"));
     CHECK(goome_cursor(g, GOOME_CURSOR_RESIZE_EW) == GOOME_OK && goome_cursor_shape(g) == GOOME_CURSOR_RESIZE_EW);
@@ -613,6 +627,7 @@ static void window_mode(void)
     if (!g) return;
     CHECK(goome_mode(g) == GOOME_MODE_OVERLAY && !(goome_caps(g) & GOOME_CAP_WINDOW));
     CHECK(goome_window_title(g, "x") == GOOME_ENOTSUP && goome_window_get_state(g) == GOOME_ENOTSUP);
+    CHECK(goome_window_icon(g, NULL) == GOOME_ENOTSUP);
     CHECK(goome_drop_path(g) == NULL);
     goome_close(g);
 #ifdef __linux__
@@ -2167,6 +2182,159 @@ static void input_ex(void)
     an_close(&k);
 }
 
+typedef struct {
+    goome *g;
+    goome_ui *u;
+    const goome_bitmap *img;
+    const char *text;
+    double frac, ww;
+    int count, changed;
+    uint32_t hash;
+    goome_canvas *c;
+    goome_a11y_node n[64];
+    int nodes;
+} mw_t;
+
+static void mw_frame(mw_t *k)
+{
+    goome_event ev;
+    while (goome_poll(k->g, &ev, 0) > 0) goome_ui_feed(k->u, &ev);
+    goome_canvas *c = goome_ui_begin(k->u, 0);
+    if (!c) return;
+    double x = 10, y = 10, w = k->ww, h = 340;
+    if (goome_ui_window(k->u, "mw", &x, &y, &w, &h, 0, NULL)) {
+        goome_ui_wrapped(k->u, k->text);
+        k->changed += goome_ui_slider_int(k->u, "Count", &k->count, 0, 10);
+        goome_ui_progress(k->u, k->frac, NULL);
+        goome_ui_progress(k->u, 0.5, "half");
+        goome_ui_image(k->u, k->img, 32, 32, 6);
+        goome_ui_image(k->u, NULL, 24, 24, 0);
+    }
+    goome_ui_window_end(k->u);
+    goome_ui_end(k->u);
+    k->c = c, k->hash = fnv(c->px, c->w, c->h, c->stride);
+    k->nodes = goome_a11y_tree(k->u, k->n, 64);
+}
+
+static int mw_find(mw_t *k, int role, int nth)
+{
+    for (int i = 0; i < k->nodes && i < 64; i++)
+        if (k->n[i].role == role && !nth--) return i;
+    return -1;
+}
+
+static void mw_click(mw_t *k, double x, double y)
+{
+    goome_event e;
+    memset(&e, 0, sizeof(e));
+    e.x = x, e.y = y, e.button = 1;
+    e.type = GOOME_MOTION, goome_push(k->g, &e);
+    e.type = GOOME_DOWN, goome_push(k->g, &e);
+    e.type = GOOME_UP, goome_push(k->g, &e);
+    mw_frame(k), mw_frame(k);
+}
+
+static void more_widgets(void)
+{
+    int err;
+    static mw_t k;
+    memset(&k, 0, sizeof(k));
+    k.g = goome_open(&(goome_opts){.backend = GOOME_TEST, .mode = GOOME_MODE_WINDOW, .width = 360, .height = 360, .test_script = "end 100000"}, &err);
+    CHECK(k.g != NULL);
+    if (!k.g) return;
+    k.u = goome_ui_new(k.g);
+    CHECK(k.u != NULL);
+    if (!k.u) {
+        goome_close(k.g);
+        return;
+    }
+    goome_theme *t = goome_ui_theme(k.u);
+    t->font = NULL, t->font_size = 14, t->anim_ms = 0;
+    goome_ui_cfg(k.u)->blink_ms = 0;
+    goome_ui_a11y(k.u, 1);
+    uint32_t argb[64];
+    for (int i = 0; i < 64; i++) argb[i] = ((i / 8 + i % 8) & 1) ? 0xFFE5484Du : 0xFF2F7BF6u;
+    goome_bitmap bm;
+    CHECK(goome_bitmap_from_argb(argb, 8, 8, &bm) == GOOME_OK);
+    k.img = &bm, k.ww = 300, k.frac = 0.25, k.count = 3;
+    k.text = "goome wraps this text onto more than one line when the window is narrow";
+
+    mw_frame(&k), mw_frame(&k);
+    uint32_t base = k.hash;
+    mw_frame(&k);
+    CHECK(k.hash == base);
+    int wr = mw_find(&k, GOOME_ROLE_TEXT, 0), sl = mw_find(&k, GOOME_ROLE_SLIDER, 0);
+    int p0 = mw_find(&k, GOOME_ROLE_PROGRESS, 0), p1 = mw_find(&k, GOOME_ROLE_PROGRESS, 1);
+    int i0 = mw_find(&k, GOOME_ROLE_IMAGE, 0), i1 = mw_find(&k, GOOME_ROLE_IMAGE, 1);
+    CHECK(wr > 0 && sl > 0 && p0 > 0 && p1 > 0 && i0 > 0 && i1 > 0);
+    if (wr < 0 || sl < 0 || p0 < 0 || p1 < 0 || i0 < 0 || i1 < 0) {
+        goome_bitmap_free(&bm), goome_ui_free(k.u), goome_close(k.g);
+        return;
+    }
+    double lh = goome_text_line_height(NULL, 14), wide_h = k.n[wr].h;
+    CHECK(!strcmp(k.n[wr].label, k.text) && wide_h >= lh * 2 - 0.5);
+    CHECK(!strcmp(k.n[sl].label, "Count") && k.n[sl].num == 3 && k.n[sl].min == 0 && k.n[sl].max == 10);
+    CHECK(k.n[p0].num == 0.25 && !strcmp(k.n[p0].value, "25%") && k.n[p1].num == 0.5);
+    CHECK(k.n[i0].w == 32 && k.n[i0].h == 32 && k.n[i1].w == 24 && k.n[i1].h == 24);
+    uint32_t blue = k.c->px[(size_t)(k.n[i0].y + 10) * k.c->stride + (size_t)(k.n[i0].x + 10)];
+    uint32_t red = k.c->px[(size_t)(k.n[i0].y + 10) * k.c->stride + (size_t)(k.n[i0].x + 14)];
+    CHECK((blue & 255) > (blue >> 16 & 255) + 60 && (red >> 16 & 255) > (red & 255) + 60);
+
+    k.ww = 160;
+    mw_frame(&k), mw_frame(&k);
+    wr = mw_find(&k, GOOME_ROLE_TEXT, 0);
+    CHECK(wr > 0 && k.n[wr].h > wide_h);
+    uint32_t narrow = k.hash;
+    CHECK(narrow != base);
+    k.ww = 300;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(k.hash == base);
+
+    k.frac = 1;
+    mw_frame(&k), mw_frame(&k);
+    uint32_t full = k.hash;
+    CHECK(full != base);
+    k.frac = 7;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(k.hash == full);
+    k.frac = 0;
+    mw_frame(&k), mw_frame(&k);
+    uint32_t none = k.hash;
+    k.frac = -3;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(none != full && none != base && k.hash != none);
+    k.frac = 0.25;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(k.hash == base);
+
+    const goome_bitmap *real = k.img;
+    k.img = NULL;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(k.hash != base);
+    k.img = real;
+    mw_frame(&k), mw_frame(&k);
+    CHECK(k.hash == base);
+
+    sl = mw_find(&k, GOOME_ROLE_SLIDER, 0);
+    double sx = k.n[sl].x, sy = k.n[sl].y + k.n[sl].h - 4, sw = k.n[sl].w;
+    k.changed = 0;
+    mw_click(&k, sx + sw - 1, sy);
+    CHECK(k.count == 10 && k.changed == 1);
+    mw_click(&k, sx + sw + 40, sy);
+    CHECK(k.count == 10 && k.changed == 1);
+    mw_click(&k, sx + 1, sy);
+    CHECK(k.count == 0 && k.changed == 2);
+    mw_click(&k, sx + sw / 2, sy);
+    CHECK(k.count >= 4 && k.count <= 6 && k.changed == 3);
+    sl = mw_find(&k, GOOME_ROLE_SLIDER, 0);
+    CHECK(sl > 0 && k.n[sl].num == k.count);
+    printf("more widgets hashes %08x %08x %08x %08x\n", base, narrow, full, none);
+    CHECK(base == 0x730f85b9u && narrow == 0x47f929fau && full == 0x2ec92329u && none == 0xc2875eb9u);
+    goome_bitmap_free(&bm);
+    goome_ui_free(k.u);
+    goome_close(k.g);
+}
+
 static void anything(void)
 {
     static const struct {
@@ -2256,7 +2424,7 @@ static void anything(void)
     }
     CHECK(p.accent_text == 0xFFFFFFFFu);
     printf("preset hashes %08x\n", all);
-    CHECK(all == 0x315ea656u);
+    CHECK(all == 0x025826f2u);
 
     an_t k;
     if (!an_open(&k, AN_KIT)) return;
@@ -3003,6 +3171,7 @@ int main(void)
     custom_style();
     icons();
     anything();
+    more_widgets();
     input_ex();
     anims();
     emoji_rtl();

@@ -421,7 +421,7 @@ For more control than <code>goome_open_app</code> set <code>.mode = GOOME_MODE_W
 <p align="center">
 The window is monitor 0, so all your overlay code keeps working. <code>goome_begin(g, 0)</code> gives you the client area, positions are relative to its top left, and a resize or a DPI change sends <code>GOOME_MONITORS</code>. The whole window takes clicks and the keyboard is on while its focused.<br> <br>
 New events: <code>GOOME_CLOSE</code> (close button, alt+f4, cmd+w). goome won't close the window itself, so you can still ask "save first?". Then <code>GOOME_FOCUS</code> and <code>GOOME_DROP</code> for files dropped on it (<code>goome_drop_path</code> has the full path).<br> <br>
-<code>goome_window_title</code>, <code>_size</code>, <code>_pos</code>, <code>_state</code> (minimize, maximize, fullscreen), <code>_show</code> and <code>_drag</code> (start a native move or resize from a click, for your own title bar). Plus <code>goome_cursor</code> and <code>goome_clipboard_set</code> / <code>_get</code>.<br> <br>
+<code>goome_window_title</code>, <code>_size</code>, <code>_pos</code>, <code>_state</code> (minimize, maximize, fullscreen), <code>_show</code>, <code>_drag</code> (start a native move or resize from a click, for your own title bar) and <code>_icon</code> (from a <code>goome_bitmap</code>, wayland only where the compositor has xdg-toplevel-icon). Plus <code>goome_cursor</code> and <code>goome_clipboard_set</code> / <code>_get</code>.<br> <br>
 For two windows open two goome handles, each one is its own window. Hotkeys and grabs work like in overlay mode.
 </p>
 </details>
@@ -496,7 +496,7 @@ All positions are logical coords. Canvases and grabs carry the scale to real pix
 | `goome_hotkey` | `goome_hotkey(g, "alt+h", 1)` grabs a key combo system wide |
 | `goome_capture` | grab a monitor or a rect of it, always 0xFFRRGGBB |
 | `goome_alpha_at` | is our overlay at this spot, for masking it out of grabs |
-| `goome_window_*` | title, size, position, minimize/maximize/fullscreen, show, native drag |
+| `goome_window_*` | title, size, position, minimize/maximize/fullscreen, show, native drag, icon |
 | `goome_cursor` / `goome_clipboard_*` | the mouse cursor shape and the clipboard |
 | `goome_push` / `goome_frame` / `goome_hit` / `goome_resize` | feed events in and read the frame out (offscreen, automation) |
 | `goome_pace` | frame timing helper for your loop |
@@ -681,7 +681,7 @@ goome_ui_theme_make(&t, 0xFF8B5CF6, 1, 12);
 ```
 
 <p align="center">
-<code>goome_ui_push_theme(u, &t)</code> instead of the last line does it for just a part of the ui. Or pick one of the presets, theyre the same ones the <a href="https://goome.wtf/builder/">ui builder</a> has: <code>goome_ui_theme_preset(&t, GOOME_PRESET_MIDNIGHT)</code>, with DARK, LIGHT, MIDNIGHT, PAPER, MINT, HIGH_CONTRAST and ROSE.<br>
+<code>goome_ui_push_theme(u, &t)</code> instead of the last line does it for just a part of the ui. Or pick one of the presets: <code>goome_ui_theme_preset(&t, GOOME_PRESET_MIDNIGHT)</code>, with DARK, LIGHT, MIDNIGHT, PAPER, MINT, HIGH_CONTRAST and ROSE (the same ones the <a href="https://goome.wtf/builder/">ui builder</a> has) plus SKY.<br>
 <code>goome_ui_scale(u, 1.25)</code> makes every size in the theme bigger at once, for a "bigger ui" setting.<br> <br>
 To change anything else, every size and color lives in the theme and the rest is in the config.<br>
 Sizes: <code>check_size</code>, <code>toggle_w</code>/<code>toggle_h</code>, <code>slider_h</code>, <code>slider_track</code>, <code>knob_size</code>, <code>scroll_w</code>, <code>scroll_min</code>, <code>item_h</code> (every widget row), <code>tab_h</code>, <code>menu_item_h</code>, title bar, menubar and statusbar heights, <code>focus_w</code>/<code>focus_gap</code> for the focus ring, <code>sep_w</code>, <code>grip</code>, tree <code>indent</code>, <code>plot_w</code>, <code>spinner</code>, <code>caret_w</code> (go wide for a block caret), window min size, popup and tooltip offsets and padding, <code>check_radius</code>, <code>tip_radius</code> and <code>shadow_x</code>/<code>shadow_y</code>. The checkbox, toggle, slider, indent and plot ones are at font size 15 and grow with the font. Heights set to 0 come from the font<br>

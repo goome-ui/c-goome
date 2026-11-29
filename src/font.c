@@ -100,7 +100,7 @@ struct goome_font {
     size_t cells;
     uint8_t *tmp;
     size_t tmpcap;
-    int nseg, bad;
+    int nseg, bad, ncomp;
     int rw, rh;
     uint32_t col;
     uint32_t tab[256];
@@ -262,7 +262,7 @@ static int ft_grow(goome_font *f, int pts, int ends)
 
 static int ft_glyf(goome_font *f, int g, int depth)
 {
-    if (g < 0 || g >= f->nglyphs || depth > 8) return 0;
+    if (g < 0 || g >= f->nglyphs || depth > 8 || ++f->ncomp > 4096) return 0;
     uint32_t a, b;
     if (f->locfmt) a = ft_u32(f, f->loca + (uint32_t)g * 4), b = ft_u32(f, f->loca + (uint32_t)g * 4 + 4);
     else a = ft_u16(f, f->loca + (uint32_t)g * 2) * 2, b = ft_u16(f, f->loca + (uint32_t)g * 2 + 2) * 2;
@@ -714,7 +714,7 @@ static int ft_cff_glyph(goome_font *f, int g)
 
 static int ft_outline(goome_font *f, int g)
 {
-    f->npts = f->nends = 0;
+    f->npts = f->nends = f->ncomp = 0;
     int ok = f->cff ? ft_cff_glyph(f, g) : ft_glyf(f, g, 0);
     if (!ok) f->npts = f->nends = 0;
     if (f->nends && f->ends[f->nends - 1] != f->npts - 1) f->npts = f->nends = 0;
@@ -1275,6 +1275,9 @@ static goome_font *ft_new(const uint8_t *d, size_t n, uint8_t *own, int index, v
     goome_font *f = calloc(1, sizeof(*f));
     if (!f) {
         free(own);
+#if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
+        if (map) munmap(map, n);
+#endif
         return NULL;
     }
     f->d = d, f->n = n, f->own = own, f->map = map, f->maplen = map ? n : 0;
@@ -1389,9 +1392,7 @@ static goome_font *ft_map_load(const char *path, int index)
     void *m = mmap(NULL, n, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return NULL;
-    goome_font *f = ft_new(m, n, NULL, index, m);
-    if (!f) munmap(m, n);
-    return f;
+    return ft_new(m, n, NULL, index, m);
 #else
     return goome_font_load_index(path, index);
 #endif

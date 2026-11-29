@@ -196,6 +196,13 @@ char *strrchr(const char *s, int c)
     }
 }
 
+size_t strspn(const char *s, const char *set)
+{
+    const char *p = s;
+    while (*p && strchr(set, *p)) p++;
+    return (size_t)(p - s);
+}
+
 char *strstr(const char *h, const char *n)
 {
     size_t k = strlen(n);
@@ -486,6 +493,7 @@ int vsnprintf(char *buf, size_t cap, const char *f, va_list ap)
                 if (prec < 0) prec = -1;
             } else
                 while (*f >= '0' && *f <= '9') prec = prec * 10 + *f++ - '0';
+            if (prec > 1000) prec = 1000;
         }
         for (;; f++) {
             if (*f == 'l') lng++;
@@ -674,7 +682,8 @@ double strtod(const char *s, char **end)
     if ((*s | 32) == 'e' && (isdigit(s[1]) || ((s[1] == '-' || s[1] == '+') && isdigit(s[2])))) {
         int eneg = s[1] == '-', e = 0;
         s += isdigit(s[1]) ? 1 : 2;
-        while (isdigit(*s)) e = e * 10 + (*s++ - '0');
+        for (; isdigit(*s); s++)
+            if (e < 10000) e = e * 10 + (*s - '0');
         while (e--) v = eneg ? v / 10 : v * 10;
     }
     if (end) *end = (char *)s;
@@ -693,12 +702,12 @@ int rand(void)
 
 void qsort(void *base, size_t n, size_t sz, int (*cmp)(const void *, const void *))
 {
-    char *a = base, tmp[64];
-    if (sz > sizeof(tmp)) return;
-    for (size_t i = 1; i < n; i++) {
-        memcpy(tmp, a + i * sz, sz);
-        size_t j = i;
-        for (; j > 0 && cmp(a + (j - 1) * sz, tmp) > 0; j--) memcpy(a + j * sz, a + (j - 1) * sz, sz);
-        memcpy(a + j * sz, tmp, sz);
-    }
+    char *a = base;
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && cmp(a + (j - 1) * sz, a + j * sz) > 0; j--)
+            for (size_t k = 0; k < sz; k++) {
+                char t = a[(j - 1) * sz + k];
+                a[(j - 1) * sz + k] = a[j * sz + k];
+                a[j * sz + k] = t;
+            }
 }
