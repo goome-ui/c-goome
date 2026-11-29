@@ -1,11 +1,11 @@
 pkgbase = goome
 	pkgdesc = Single header C library for see-through always on top overlays, app windows and offscreen ui
-	pkgver = 0.5.5
+	pkgver = 0.5.8
 	pkgrel = 1
 	url = https://github.com/goome-ui/c-goome
 	arch = any
 	license = GPL-3.0-only
-	source = goome-0.5.5.tar.gz::https://github.com/goome-ui/c-goome/archive/refs/tags/v0.5.5.tar.gz
-	sha256sums = 3bb4116beeeecf0fd18734cf35f2477623412cf88332a07e061fe847a53dbb9c
+	source = goome-0.5.8.tar.gz::https://github.com/goome-ui/c-goome/archive/refs/tags/v0.5.8.tar.gz
+	sha256sums = 2a744d48fa65d37b519b385dad0c91f9e007230f2bf2eff81e9dcbaff8f59d91
 
 pkgname = goome
